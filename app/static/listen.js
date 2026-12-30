@@ -1,0 +1,226 @@
+import { $, api, clock, h, KIND } from "./common.js";
+
+const audio = $("#audio");
+const eye = $("#eye");
+let wanted = false; // will der Hörer Radio hören? Entscheidet über automatisches Neuverbinden.
+let retry = 0;
+let retryTimer;
+let onAir = null;
+
+// --- Wiedergabe ------------------------------------------------------------------------------
+
+function connect() {
+  clearTimeout(retryTimer);
+  eye.classList.add("tuning");
+  // Die Zeit in der Adresse verhindert, dass der Browser alten Ton aus dem Zwischenspeicher spielt.
+  audio.src = `/stream.mp3?t=${Date.now()}`;
+  audio.play().catch((error) => {
+    if (error.name === "NotAllowedError") turnOff();
+  });
+  retryTimer = setTimeout(reconnect, 15000);
+}
+
+function reconnect() {
+  if (!wanted) return;
+  retry += 1;
+  $("#hint").textContent = "Verbindung unterbrochen, wird neu aufgebaut …";
+  clearTimeout(retryTimer);
+  retryTimer = setTimeout(connect, Math.min(15000, 1000 * 2 ** Math.min(retry, 4)));
+}
+
+function turnOn() {
+  wanted = true;
+  retry = 0;
+  $("#hint").textContent = "Wird eingeschaltet …";
+  showPower();
+  startMeter();
+  connect();
+}
+
+function turnOff() {
+  wanted = false;
+  clearTimeout(retryTimer);
+  audio.pause();
+  audio.removeAttribute("src"); // trennt die Verbindung; beim nächsten Einschalten geht es live weiter
+  audio.load();
+  $("#hint").textContent = "";
+  showPower();
+}
+
+function showPower() {
+  eye.classList.toggle("on", wanted);
+  if (!wanted) eye.classList.remove("tuning");
+  eye.setAttribute("aria-pressed", wanted);
+  eye.setAttribute("aria-label", wanted ? "Radio ausschalten" : "Radio einschalten");
+  $("#eye-icon").setAttribute("d", wanted ? "M7 7h10v10H7z" : "M8 5v14l11-7z");
+}
+
+eye.addEventListener("click", () => (wanted ? turnOff() : turnOn()));
+
+audio.addEventListener("playing", () => {
+  clearTimeout(retryTimer);
+  retry = 0;
+  eye.classList.remove("tuning");
+  $("#hint").textContent = "";
+});
+audio.addEventListener("waiting", () => {
+  if (!wanted) return;
+  clearTimeout(retryTimer);
+  retryTimer = setTimeout(reconnect, 4000);
+});
+for (const event of ["error", "ended"]) audio.addEventListener(event, reconnect);
+// Pause von außen, z. B. über den Sperrbildschirm oder die Kopfhörertaste
+audio.addEventListener("pause", () => {
+  if (wanted && !audio.ended && !audio.error) turnOff();
+});
+
+const volume = $("#volume");
+audio.volume = 0.5;
+if (audio.volume !== 0.5) {
+  $("#volume-row").hidden = true; // iOS: Lautstärke geht nur über die Gerätetasten
+} else {
+  volume.value = localStorage.getItem("volume") ?? 0.9;
+  const apply = () => (audio.volume = volume.value);
+  volume.addEventListener("input", () => {
+    apply();
+    localStorage.setItem("volume", volume.value);
+  });
+  apply();
+}
+
+// --- Magisches Auge --------------------------------------------------------------------------
+
+// Der Pegel wird an einer Kopie des Signals gemessen. Wo der Browser das nicht kann (Safari),
+// leuchtet das Auge ruhig, und die Wiedergabe im Hintergrund bleibt ungestört.
+let meter;
+function startMeter() {
+  const capture = audio.captureStream ?? audio.mozCaptureStream;
+  if (meter || !capture || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  meter = new AudioContext();
+  const analyser = meter.createAnalyser();
+  analyser.fftSize = 1024;
+  const samples = new Float32Array(analyser.fftSize);
+  let source;
+  audio.addEventListener("playing", () => {
+    source?.disconnect();
+    const stream = capture.call(audio);
+    if (!stream.getAudioTracks().length) return;
+    source = meter.createMediaStreamSource(stream);
+    source.connect(analyser);
+  });
+  let level = 0;
+  const draw = () => {
+    requestAnimationFrame(draw);
+    if (!wanted) {
+      eye.style.removeProperty("--shadow");
+      return;
+    }
+    analyser.getFloatTimeDomainData(samples);
+    const rms = Math.sqrt(samples.reduce((sum, x) => sum + x * x, 0) / samples.length);
+    level = Math.max(Math.min(1, (rms / (audio.volume || 1)) * 3.2), level * 0.92);
+    eye.style.setProperty("--shadow", `${40 - 36 * level}deg`);
+  };
+  draw();
+}
+
+// --- Anzeige ---------------------------------------------------------------------------------
+
+function drawScale(length) {
+  const scale = $("#scale");
+  const step = length > 1200 ? 60 : length > 90 ? 10 : 5;
+  const major = length > 1200 ? 300 : length > 90 ? 60 : 15;
+  scale.setAttribute("viewBox", `0 0 ${length} 24`);
+  scale.replaceChildren();
+  const marks = [];
+  for (let t = 0; t <= length; t += step) {
+    const line = document.createElementNS("http://www.w3.org/2000/svg", "line");
+    const big = t % major === 0;
+    for (const [k, v] of Object.entries({ x1: t, x2: t, y1: 0, y2: big ? 24 : 12 })) line.setAttribute(k, v);
+    if (big) line.setAttribute("class", "minute");
+    scale.append(line);
+    if (big && (t === 0 || length - t > length * 0.09)) marks.push([t, clock(t)]);
+  }
+  marks.push([length, clock(length)]);
+  $("#marks").replaceChildren(
+    ...marks.map(([t, text]) => h("li", { style: `left:${(t / length) * 100}%` }, text)),
+  );
+}
+
+function moveNeedle(animate = true) {
+  if (!onAir) return;
+  const position = Math.min(onAir.length, (Date.now() - onAir.startedAt) / 1000);
+  const needle = $("#needle");
+  needle.style.transition = animate ? "" : "none";
+  needle.style.transform = `translateX(${(position / onAir.length) * 100}%)`;
+}
+
+let shown = "";
+async function refresh() {
+  const now = await api("GET", "/api/now").catch(() => null);
+  if (!now) return;
+  $("#station").textContent = now.name;
+  $("#tagline").textContent = now.tagline;
+  const { track, overlay } = now;
+
+  onAir = track && { length: track.length, startedAt: Date.now() - now.position * 1000 };
+  const key = JSON.stringify([track, overlay, now.recent[0]?.started_at]);
+  if (key !== shown) {
+    shown = key;
+    const spot = overlay ?? (track?.kind === "music" ? null : track);
+    $("#title").textContent = spot ? KIND[spot.kind] : (track?.title ?? "Sendepause");
+    $("#artist").textContent = spot ? spot.title : (track?.artist ?? "Es ist noch keine Musik im Programm.");
+    $("#dial").classList.toggle("idle", !track);
+    document.title = track && !spot ? `${track.title} – ${now.name}` : now.name;
+    if (track) drawScale(track.length);
+    moveNeedle(false);
+    $("#recent").replaceChildren(...now.recent.slice(track?.kind === "music" ? 1 : 0).map(recentRow));
+    if (!$("#recent").children.length) $("#recent").append(h("p", { className: "dim" }, "Hier stehen gleich die letzten Titel."));
+    if ("mediaSession" in navigator) {
+      navigator.mediaSession.metadata = new MediaMetadata({
+        title: $("#title").textContent,
+        artist: $("#artist").textContent,
+        album: now.name,
+      });
+    }
+  }
+}
+
+function recentRow({ title, artist, started_at }) {
+  const time = new Date(started_at * 1000).toLocaleTimeString("de", { hour: "2-digit", minute: "2-digit" });
+  return h("li", {}, h("time", {}, time), h("span", {}, title, artist && h("span", { className: "by" }, ` – ${artist}`)));
+}
+
+if ("mediaSession" in navigator) {
+  navigator.mediaSession.setActionHandler("play", turnOn);
+  navigator.mediaSession.setActionHandler("pause", turnOff);
+  navigator.mediaSession.setActionHandler("stop", turnOff);
+}
+
+// --- Start -----------------------------------------------------------------------------------
+
+const me = await api("GET", "/api/me");
+// Wer per Zertifikat hört, kann sich für die Verwaltung zusätzlich mit Passwort anmelden.
+$("#to-admin").hidden = me.role === "listener" && me.via !== "cert";
+$("#logout").hidden = me.via === "cert";
+$("#logout").addEventListener("click", async () => {
+  await api("POST", "/api/logout");
+  location.href = "/login";
+});
+
+$("#copy").addEventListener("click", async () => {
+  const address = `${location.origin}/stream.mp3?key=${me.stream_key}`;
+  const field = $("#address");
+  field.value = address;
+  field.hidden = false;
+  try {
+    await navigator.clipboard.writeText(address);
+    $("#copy").textContent = "Kopiert";
+    setTimeout(() => ($("#copy").textContent = "Stream-Adresse kopieren"), 2500);
+  } catch {
+    field.select(); // ohne HTTPS gibt es keinen Zugriff auf die Zwischenablage
+  }
+});
+
+refresh();
+setInterval(refresh, 4000);
+setInterval(moveNeedle, 1000);

@@ -1,0 +1,34 @@
+# HTTPS und Anmeldung per Client-Zertifikat. Einschalten in der .env:
+#   COMPOSE_FILE=docker-compose.yml:docker-compose.https.yml
+services:
+  radio:
+    # Der Radio-Container vertraut in diesem Modus dem Zertifikats-Header von Caddy
+    # und darf deshalb von außen nicht direkt erreichbar sein.
+    ports: !reset []
+    environment:
+      CERT_AUTH: 1
+      FORWARDED_ALLOW_IPS: "*"
+    volumes:
+      - radio-certs:/certs
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      radio:
+        condition: service_healthy
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      DOMAIN: ${DOMAIN:?Bitte DOMAIN in der .env setzen}
+      CLIENT_CERT_MODE: ${CLIENT_CERT_MODE:-verify_if_given}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - radio-certs:/certs:ro
+      - caddy-data:/data
+
+volumes:
+  radio-certs:
+  caddy-data:

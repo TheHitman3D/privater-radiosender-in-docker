@@ -1,0 +1,10 @@
+# Zugangsdaten und persönliche Daten
+.env
+cookies.txt
+*.p12
+radio-backup*.tgz
+
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+.venv/

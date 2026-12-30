@@ -1,1 +1,104 @@
-# privater-radiosender-in-docker
+# Privatradio
+
+Ein eigener Radiosender in einem Docker-Container: läuft rund um die Uhr aus einem Musikpool, mit
+Ansagen, Werbeblöcken, geschützter Hörerseite und Verwaltung im Browser.
+
+## Starten
+
+```bash
+cp .env.example .env        # ADMIN_PASSWORD eintragen (oder leer lassen, dann wird eines erzeugt)
+docker compose up -d --build
+docker compose logs radio   # zeigt das erzeugte Admin-Passwort
+```
+
+- Radio hören: <http://localhost:8080>
+- Verwaltung: <http://localhost:8080/admin>
+
+Sobald der erste Titel hochgeladen ist, geht der Sender los.
+
+## Was geht
+
+| | |
+|---|---|
+| **Musikpool** | MP3, M4A/AAC, FLAC, WAV, OGG, Opus, WMA, AIFF, WebM/MP4 hochladen oder einen YouTube-Link übernehmen. Gespielt wird zufällig aus der Hälfte, die am längsten nicht lief. |
+| **Grenzen** | Höchstlänge für Musik (Standard 10 Minuten) und für Spots (2 Minuten), dazu eine maximale Dateigröße. Gemessen wird die echte Länge, nicht die Angabe im Dateikopf. |
+| **Ansagen und Werbung** | Automatisch (Ansage alle *n* Titel, Werbeblock alle *n* Minuten) oder per Knopfdruck: über die Musik gelegt, sofort oder nach dem laufenden Titel. Ohne Haken bei „in Rotation“ läuft ein Spot nur auf Knopfdruck. |
+| **Klang** | Alle Titel werden auf gleiche Lautheit gebracht (−16 LUFS), Stille am Anfang und Ende entfällt, Musik wird überblendet. |
+| **Rollen** | *Hören*: nur Radio. *DJ*: zusätzlich Musik beisteuern und wünschen. *Admin*: alles. |
+| **Andere Geräte** | Jedes Konto hat eine eigene Stream-Adresse für VLC, Sonos oder Internetradios (auf der Hörerseite unten). Ein neues Passwort macht sie ungültig. |
+
+## HTTPS und Zertifikate
+
+Ohne HTTPS gehen Passwörter im Klartext durchs Netz. Sobald das Radio nicht nur im Heimnetz läuft, in
+der `.env` einschalten:
+
+```bash
+COMPOSE_FILE=docker-compose.yml:docker-compose.https.yml
+DOMAIN=radio.example.de
+```
+
+Danach `docker compose up -d --build`. Caddy holt das Server-Zertifikat automatisch. Dafür muss die Domain
+auf den Server zeigen, und Port 80 und 443 müssen erreichbar sein. Für reine Heimnetz-Namen wie
+`radio.home.arpa` stellt Caddy selbst eines aus, das der Browser einmalig bestätigen muss.
+
+**Anmelden per Zertifikat:** Unter *Zugänge → Zertifikat erstellen* entsteht eine `.p12`-Datei für ein Gerät.
+Nach dem Import kommt man ohne Passwort auf die Hörerseite. Für die Verwaltung ist immer zusätzlich das
+Passwort nötig. Verlorene Geräte lassen sich dort einzeln sperren.
+
+`CLIENT_CERT_MODE` legt fest, wie streng das ist:
+
+- `verify_if_given` (Standard): Passwort **oder** Zertifikat
+- `require_and_verify`: ohne Zertifikat kommt niemand auf die Seite. Vorher Zertifikate verteilen, auch das
+  eigene. VLC, Sonos und Internetradios bleiben dann außen vor.
+
+**Eigener Reverse Proxy** (nginx, Traefik …): `FORWARDED_ALLOW_IPS` auf dessen Adresse setzen, Pufferung für
+`/stream.mp3` abschalten und das Upload-Limit des Proxys anheben. `CERT_AUTH` dabei nicht selbst setzen, denn
+damit vertraut das Radio einem Header, den nur der mitgelieferte Caddy sicher überschreibt.
+
+## Betrieb
+
+**Passwort vergessen**
+
+```bash
+docker compose exec radio python -m app.reset_password admin
+```
+
+**Backup** (Musik, Konten und Einstellungen liegen im Volume `radio-data`)
+
+```bash
+docker compose stop radio
+docker compose run --rm --no-deps -T radio tar czf - -C /data . > radio-backup.tgz
+docker compose start radio
+```
+
+**YouTube**: yt-dlp aktualisiert sich täglich selbst, weil YouTube ständig etwas ändert. Verlangt YouTube
+trotzdem eine Anmeldung („confirm you’re not a bot“, häufig auf gemieteten Servern), hilft eine exportierte
+Cookie-Datei:
+
+```bash
+docker compose exec -T radio sh -c 'cat > /data/cookies.txt' < cookies.txt
+```
+
+**Neustart**: Der Sender macht mit einem neuen Titel weiter, Hörer werden automatisch wieder verbunden. Bleibt
+das Signal 30 Sekunden aus, beendet sich der Prozess, und Docker startet ihn neu.
+
+## Rechtliches
+
+Ein Passwort macht einen Sender nicht automatisch privat im Sinne des Urheberrechts. Wer in Deutschland
+geschützte Musik an mehr als den engsten persönlichen Kreis streamt, braucht Lizenzen von GEMA und GVL. Das
+Herunterladen von YouTube verstößt gegen deren Nutzungsbedingungen, sofern der Rechteinhaber es nicht erlaubt.
+
+## Entwicklung
+
+```bash
+python -m venv .venv && .venv/bin/pip install -r requirements-dev.txt   # ffmpeg muss installiert sein
+.venv/bin/pytest -n auto
+```
+
+| Datei | Aufgabe |
+|---|---|
+| `app/engine.py` | Mischer, MP3-Kodierer und Verteilung an die Hörer |
+| `app/rotation.py` | entscheidet, was als Nächstes läuft |
+| `app/ingest.py` | Uploads und YouTube prüfen und einmessen |
+| `app/main.py` | Seiten und API |
+| `app/auth.py`, `app/certs.py` | Konten, Sitzungen, Zertifikate |

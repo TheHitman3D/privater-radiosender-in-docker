@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Verwaltung</title>
+  <link rel="icon" href="/static/icon.svg">
+  <link rel="stylesheet" href="/static/common.css">
+  <link rel="stylesheet" href="/static/admin.css">
+  <script type="module" src="/static/admin.js"></script>
+</head>
+<body>
+  <header class="glass strip">
+    <div class="on-air">
+      <span class="lamp" id="lamp"></span>
+      <div>
+        <p class="live-title" id="live-title">&nbsp;</p>
+        <p class="live-meta" id="live-meta">&nbsp;</p>
+      </div>
+      <button id="skip" data-role="admin" hidden>Überspringen</button>
+    </div>
+    <nav id="tabs">
+      <a href="#/sendung">Sendung</a>
+      <a href="#/musik">Musik</a>
+      <a href="#/spots" data-role="admin" hidden>Werbung &amp; Ansagen</a>
+      <a href="#/einstellungen" data-role="admin" hidden>Einstellungen</a>
+      <a href="#/zugaenge" data-role="admin" hidden>Zugänge</a>
+      <a href="/" class="leave">Zum Radio</a>
+    </nav>
+  </header>
+
+  <main>
+    <section id="sendung" class="live-view">
+      <div class="carts" data-role="admin" hidden>
+        <div class="row">
+          <h1>Spots abspielen</h1>
+          <fieldset class="segmented" id="fire-mode">
+            <legend class="sr">Wie abspielen?</legend>
+            <label><input type="radio" name="mode" value="over"><span>Über die Musik</span></label>
+            <label><input type="radio" name="mode" value="now"><span>Sofort</span></label>
+            <label><input type="radio" name="mode" value="next"><span>Nach dem Titel</span></label>
+          </fieldset>
+        </div>
+        <p class="dim" id="mode-hint"></p>
+        <div id="carts"></div>
+      </div>
+      <div>
+        <h1>Warteschlange</h1>
+        <p class="dim">Läuft vor dem Zufallsprogramm, von oben nach unten.</p>
+        <ol class="list" id="queue"></ol>
+        <p class="dim" id="listeners"></p>
+      </div>
+    </section>
+
+    <section id="musik" hidden>
+      <div class="intake">
+        <label class="drop" data-kind="music">
+          <input type="file" multiple class="sr">
+          <strong>Musik hochladen</strong>
+          <span>Dateien hierher ziehen oder auswählen</span>
+          <span class="dim" id="music-limits"></span>
+        </label>
+        <form class="youtube" data-kind="music">
+          <label for="yt-music">YouTube-Link übernehmen</label>
+          <div class="row"><input id="yt-music" name="url" required placeholder="https://www.youtube.com/watch?v=…"><button>Übernehmen</button></div>
+          <p class="error" role="alert"></p>
+        </form>
+      </div>
+      <div class="jobs"></div>
+      <div class="row">
+        <h1>Musikpool</h1>
+        <p class="dim" id="pool-size"></p>
+        <input type="search" id="search" placeholder="Titel oder Interpret suchen" aria-label="Musikpool durchsuchen">
+      </div>
+      <ul class="list" id="tracks"></ul>
+      <button id="more" hidden>Weitere anzeigen</button>
+    </section>
+
+    <section id="spots" hidden>
+      <div class="intake">
+        <label class="drop" data-kind="jingle">
+          <input type="file" multiple class="sr">
+          <strong>Ansagen hochladen</strong>
+          <span>Station-ID, Moderation, Jingles</span>
+          <span class="dim spot-limits"></span>
+        </label>
+        <label class="drop" data-kind="ad">
+          <input type="file" multiple class="sr">
+          <strong>Werbung hochladen</strong>
+          <span>Läuft im Werbeblock</span>
+          <span class="dim spot-limits"></span>
+        </label>
+      </div>
+      <div class="jobs"></div>
+      <h1>Ansagen</h1>
+      <p class="dim" id="jingle-plan"></p>
+      <ul class="list" id="jingle-list"></ul>
+      <h1>Werbung</h1>
+      <p class="dim" id="ad-plan"></p>
+      <ul class="list" id="ad-list"></ul>
+    </section>
+
+    <section id="einstellungen" hidden>
+      <form id="settings" class="settings">
+        <fieldset>
+          <legend>Sender</legend>
+          <label>Name <input name="station_name" required maxlength="40"></label>
+          <label>Untertitel <input name="tagline" maxlength="120" placeholder="z. B. Nur für Freunde"></label>
+        </fieldset>
+        <fieldset>
+          <legend>Grenzen für neue Titel</legend>
+          <p class="dim">Gelten für alle Uploads und YouTube-Links. Vorhandene Titel bleiben.</p>
+          <label>Musik höchstens <span class="unit"><input name="max_music_seconds" type="number" min="0.5" max="360" step="0.5" data-factor="60" required> Minuten</span></label>
+          <label>Spots und Ansagen höchstens <span class="unit"><input name="max_spot_seconds" type="number" min="5" max="3600" required> Sekunden</span></label>
+          <label>Dateigröße höchstens <span class="unit"><input name="max_upload_mb" type="number" min="1" max="2000" required> MB</span></label>
+        </fieldset>
+        <fieldset>
+          <legend>Sendeablauf</legend>
+          <label>Überblenden zwischen Titeln <span class="unit"><input name="crossfade_seconds" type="number" min="0" max="12" step="0.5" required> Sekunden</span></label>
+          <label>Ansage nach jeweils <span class="unit"><input name="jingle_every_songs" type="number" min="0" max="100" required> Titeln (0 = nie)</span></label>
+          <label>Werbeblock alle <span class="unit"><input name="ads_every_minutes" type="number" min="0" max="1440" required> Minuten (0 = nie)</span></label>
+          <label>Spots je Werbeblock <span class="unit"><input name="ads_per_block" type="number" min="1" max="10" required></span></label>
+        </fieldset>
+        <button class="solid">Einstellungen speichern</button>
+      </form>
+    </section>
+
+    <section id="zugaenge" hidden>
+      <h1>Zugänge</h1>
+      <dl class="roles dim">
+        <div><dt>Hören</dt><dd>nur die Radioseite und den Stream</dd></div>
+        <div><dt>DJ</dt><dd>zusätzlich Musik beisteuern und wünschen, eigene Titel ändern</dd></div>
+        <div><dt>Admin</dt><dd>alles</dd></div>
+      </dl>
+      <ul class="list" id="users"></ul>
+      <form id="new-user" class="new-user">
+        <h2>Zugang anlegen</h2>
+        <div class="row">
+          <label>Name <input name="name" required maxlength="40" autocomplete="off"></label>
+          <label>Rolle <select name="role"><option value="listener">Hören</option><option value="dj">DJ</option><option value="admin">Admin</option></select></label>
+          <label>Passwort <input name="password" required minlength="8" autocomplete="off"></label>
+          <button class="solid">Anlegen</button>
+        </div>
+        <p class="error" role="alert"></p>
+      </form>
+    </section>
+  </main>
+
+  <dialog id="edit-track"><form method="dialog">
+    <h2>Titel bearbeiten</h2>
+    <label>Titel <input name="title" required maxlength="200"></label>
+    <label>Interpret <input name="artist" maxlength="200"></label>
+    <div class="row end"><button value="cancel" formnovalidate>Abbrechen</button><button class="solid" value="ok">Speichern</button></div>
+  </form></dialog>
+  <dialog id="ask"><form method="dialog">
+    <h2 id="ask-title"></h2>
+    <label><span id="ask-label"></span> <input name="value" required autocomplete="off"></label>
+    <div class="row end"><button value="cancel" formnovalidate>Abbrechen</button><button class="solid" value="ok" id="ask-ok"></button></div>
+  </form></dialog>
+  <dialog id="cert-ready"><form method="dialog">
+    <h2>Zertifikat erstellt</h2>
+    <p>Die Datei <strong id="cert-file"></strong> wurde heruntergeladen. Auf dem Gerät öffnen und dieses Import-Passwort eingeben:</p>
+    <p class="secret" id="cert-password"></p>
+    <p class="dim">Das Passwort wird nur jetzt angezeigt.</p>
+    <div class="row end"><button class="solid">Fertig</button></div>
+  </form></dialog>
+  <p class="toast" id="toast" role="status"></p>
+  <audio id="preview"></audio>
+</body>
+</html>

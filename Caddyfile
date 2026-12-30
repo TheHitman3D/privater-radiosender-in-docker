@@ -1,0 +1,14 @@
+{$DOMAIN} {
+	tls {
+		client_auth {
+			mode {$CLIENT_CERT_MODE}
+			trust_pool file /certs/ca.crt
+		}
+	}
+
+	reverse_proxy radio:8080 {
+		flush_interval -1
+		# Überschreibt immer, was ein Client selbst in diesem Header mitschickt.
+		header_up X-Client-Cert-Serial "{http.request.tls.client.serial}"
+	}
+}

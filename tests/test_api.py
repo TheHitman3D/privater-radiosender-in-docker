@@ -1,0 +1,195 @@
+import base64
+import time
+
+import pytest
+from cryptography.hazmat.primitives.serialization import pkcs12
+from fastapi.testclient import TestClient
+
+from app import auth, config, db
+from app.main import app
+
+PW = "geheim123"
+
+
+@pytest.fixture
+def server(monkeypatch):
+    monkeypatch.setenv("ADMIN_PASSWORD", PW)
+    with TestClient(app) as client:
+        auth.create_user("dj", PW, "dj")
+        auth.create_user("oma", PW, "listener")
+        yield client
+
+
+@pytest.fixture
+def login(server):
+    def as_user(name, password=PW):
+        client = TestClient(app, client=(name, 1))
+        r = client.post("/api/login", json={"name": name, "password": password})
+        assert r.status_code == 200, r.text
+        return client
+
+    return as_user
+
+
+def wait_done(client):
+    for _ in range(500):
+        jobs = client.get("/api/jobs").json()
+        if all(j["state"] in ("done", "error") for j in jobs):
+            return jobs
+        time.sleep(0.02)
+    raise AssertionError(jobs)
+
+
+def test_everything_needs_a_login(server):
+    public = {"/api/login", "/api/logout", "/login", "/healthz", "/api/station", "/static"}
+    for route in app.routes:
+        if route.path in public:
+            continue
+        path = route.path.replace("{mode}", "now")
+        for name in ("track_id", "queue_id", "user_id", "serial"):
+            path = path.replace(f"{{{name}}}", "1")
+        for method in route.methods:
+            r = server.request(method, path, follow_redirects=False)
+            if path in ("/", "/admin"):
+                assert r.status_code == 303 and r.headers["location"].startswith("/login")
+            else:
+                assert r.status_code == 401, f"{method} {path}: {r.status_code}"
+
+
+def test_listener_cannot_administrate(login):
+    oma = login("oma")
+    assert oma.get("/").status_code == 200
+    assert oma.get("/api/now").status_code == 200
+    assert oma.get("/admin", follow_redirects=False).status_code == 303
+    for method, path in [("GET", "/api/tracks"), ("POST", "/api/live/skip"), ("GET", "/api/users"),
+                         ("POST", "/api/upload?filename=a.mp3"), ("GET", "/api/settings")]:  # fmt: skip
+        assert oma.request(method, path).status_code == 403
+
+
+def test_dj_adds_music_but_nothing_else(login, tone, add_track):
+    dj = login("dj")
+    data = tone("Band - Lied.mp3").read_bytes()
+    assert dj.post("/api/upload?filename=Band - Lied.mp3", content=data).status_code == 202
+    assert wait_done(dj)[0]["state"] == "done"
+    (mine,) = dj.get("/api/tracks").json()
+    assert mine["title"] == "Lied" and mine["added_by_name"] == "dj"
+    assert dj.patch(f"/api/tracks/{mine['id']}", json={"title": "Neu"}).status_code == 204
+    assert dj.post(f"/api/queue/{mine['id']}").status_code == 204
+    assert dj.get("/api/live").json()["queue"][0]["title"] == "Neu"
+    assert dj.get(f"/api/tracks/{mine['id']}/audio").content == data
+
+    other, spot = add_track(), add_track("ad")
+    assert dj.post("/api/upload?filename=a.mp3&kind=ad", content=data).status_code == 403
+    assert dj.delete(f"/api/tracks/{other}").status_code == 403
+    assert dj.post(f"/api/queue/{spot}").status_code == 403
+    assert dj.get(f"/api/tracks/{spot}/audio").status_code == 403
+    assert spot not in [t["id"] for t in dj.get("/api/tracks").json()]
+    assert dj.put("/api/settings", json={"max_music_seconds": 9999}).status_code == 403
+
+    file = next(config.MEDIA_DIR.iterdir())
+    assert dj.delete(f"/api/tracks/{mine['id']}").status_code == 204
+    assert not file.exists() and dj.get("/api/live").json()["queue"] == []
+
+
+def test_upload_limits(login, configure):
+    configure(max_upload_mb=1)
+    dj = login("dj")
+    r = dj.post("/api/upload?filename=gross.mp3", content=b"x" * (1024 * 1024 + 1))
+    assert r.status_code == 413 and "1 MB" in r.json()["detail"]
+    assert dj.post("/api/upload?filename=virus.exe", content=b"x").status_code == 415
+    assert dj.post("/api/upload?filename=leer.mp3", content=b"").status_code == 422
+    assert list(config.TMP_DIR.iterdir()) == []
+
+
+def test_settings_are_validated_and_persisted(login):
+    admin = login("admin")
+    cfg = admin.get("/api/settings").json()
+    assert admin.put(
+        "/api/settings", json={**cfg, "max_music_seconds": 240, "station_name": "Radio X"}
+    ).is_success
+    assert admin.put("/api/settings", json={**cfg, "crossfade_seconds": 99}).status_code == 422
+    assert admin.get("/api/station").json()["name"] == "Radio X"
+    assert admin.get("/api/settings").json()["max_music_seconds"] == 240
+
+
+def test_login_throttle(server):
+    for _ in range(8):
+        assert server.post("/api/login", json={"name": "admin", "password": "falsch"}).status_code == 401
+    assert server.post("/api/login", json={"name": "admin", "password": PW}).status_code == 429
+
+
+def test_password_change_ends_sessions_and_stream_key(login):
+    admin, oma = login("admin"), login("oma")
+    me = oma.get("/api/me").json()
+    assert oma.head(f"/stream.mp3?key={me['stream_key']}").status_code == 200
+    assert admin.patch(f"/api/users/{me['id']}", json={"password": "neues-pw-1"}).status_code == 204
+    assert oma.get("/api/me").status_code == 401
+    assert oma.head(f"/stream.mp3?key={me['stream_key']}").status_code == 401
+    login("oma", "neues-pw-1")
+
+
+def test_logout(login):
+    oma = login("oma")
+    token = oma.cookies["radio_session"]
+    assert oma.post("/api/logout").status_code == 204
+    assert oma.get("/api/me", headers={"cookie": f"radio_session={token}"}).status_code == 401
+
+
+def test_last_admin_stays(login):
+    admin = login("admin")
+    me = admin.get("/api/me").json()["id"]
+    assert admin.delete(f"/api/users/{me}").status_code == 409
+    assert admin.patch(f"/api/users/{me}", json={"role": "listener"}).status_code == 409
+    assert admin.post("/api/users", json={"name": "ADMIN", "role": "dj", "password": PW}).status_code == 409
+
+
+def test_on_demand_playback(login, add_track):
+    admin = login("admin")
+    for _ in range(3):
+        add_track(real=True, seconds=30)
+    spot = add_track("jingle", title="Station-ID", real=True, seconds=2)
+
+    def wait_for(check):
+        for _ in range(100):
+            if check(admin.get("/api/live").json()):
+                return
+            time.sleep(0.1)
+        raise AssertionError(admin.get("/api/live").json())
+
+    wait_for(lambda s: s["track"])
+    assert admin.post(f"/api/live/over/{spot}").status_code == 204
+    wait_for(
+        lambda s: s["overlay"] and s["overlay"]["title"] == "Station-ID" and s["track"]["kind"] == "music"
+    )
+    wait_for(lambda s: not s["overlay"])
+    assert admin.post(f"/api/live/now/{spot}").status_code == 204
+    wait_for(lambda s: s["track"]["title"] == "Station-ID")
+    assert admin.post("/api/live/skip").status_code == 204
+    wait_for(lambda s: s["track"]["kind"] == "music")
+
+
+def test_client_certificates(login, server, monkeypatch):
+    admin = login("admin")
+    dj_id = next(u["id"] for u in admin.get("/api/users").json() if u["name"] == "dj")
+    assert admin.post(f"/api/users/{dj_id}/certs", json={"label": "Handy"}).status_code == 409
+
+    monkeypatch.setattr(config, "CERT_AUTH", True)
+    from app import certs
+
+    certs.ensure_ca()
+    r = admin.post(f"/api/users/{dj_id}/certs", json={"label": "Handy"}).json()
+    _, cert, _ = pkcs12.load_key_and_certificates(base64.b64decode(r["data"]), r["password"].encode())
+    headers = {"x-client-cert-serial": str(cert.serial_number)}
+
+    me = server.get("/api/me", headers=headers).json()
+    assert (me["name"], me["role"], me["via"]) == ("dj", "listener", "cert")
+    assert server.get("/api/tracks", headers=headers).status_code == 403
+    assert server.get("/api/me", headers={"x-client-cert-serial": "12345"}).status_code == 401
+
+    assert admin.delete(f"/api/certs/{cert.serial_number}").status_code == 204
+    assert server.get("/api/me", headers=headers).status_code == 401
+
+    monkeypatch.setattr(config, "CERT_AUTH", False)
+    with db.connect() as con:
+        con.execute("INSERT INTO certs VALUES ('77', ?, 'x', 0, 0)", (dj_id,))
+    assert server.get("/api/me", headers={"x-client-cert-serial": "77"}).status_code == 401

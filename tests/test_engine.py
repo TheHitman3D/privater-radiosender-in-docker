@@ -1,0 +1,121 @@
+import numpy as np
+import pytest
+
+from app import db
+from app.engine import BLOCK, RATE, Mixer, soft_limit
+from app.rotation import Rotation, get_item
+
+
+class Clock:
+    t = 1_000_000.0
+
+    def __call__(self):
+        return self.t
+
+
+@pytest.fixture
+def radio(configure):
+    configure(jingle_every_songs=0, ads_every_minutes=0, crossfade_seconds=2)
+    clock = Clock()
+    mixer = Mixer(Rotation(clock), clock)
+
+    def run(seconds):
+        blocks = []
+        for _ in range(round(seconds * 10)):
+            blocks.append(mixer.render())
+            clock.t += BLOCK / RATE
+        return np.concatenate(blocks)
+
+    mixer.run = run
+    yield mixer
+    mixer.reset()
+
+
+def tone_level(signal, freq):
+    """Amplitude einer einzelnen Frequenz im linken Kanal."""
+    t = np.arange(len(signal)) / RATE
+    return 2 * abs(np.mean(signal[:, 0] * np.exp(-2j * np.pi * freq * t)))
+
+
+def queue(*ids):
+    with db.connect() as con:
+        con.executemany("INSERT INTO queue (track_id) VALUES (?)", [(i,) for i in ids])
+
+
+def test_silence_without_music_then_starts_by_itself(radio, add_track):
+    assert not radio.run(1).any()
+    add_track(real=True)
+    assert tone_level(radio.run(4)[-RATE:], 440) == pytest.approx(0.5, abs=0.02)
+
+
+def test_songs_crossfade_without_gap(radio, add_track):
+    a, b = add_track(real=True, seconds=6, freq=400), add_track(real=True, seconds=6, freq=1000)
+    queue(a, b)
+    out = radio.run(9)
+    mid = out[int(4.9 * RATE) : int(5.1 * RATE)]
+    assert tone_level(mid, 400) == pytest.approx(0.35, abs=0.06)
+    assert tone_level(mid, 1000) == pytest.approx(0.35, abs=0.06)
+    rms = [np.sqrt(np.mean(x**2)) for x in np.array_split(out[RATE // 2 : 9 * RATE], 80)]
+    assert min(rms) > 0.8 * np.median(rms)
+    assert tone_level(out[int(7 * RATE) : 8 * RATE], 400) < 0.01
+
+
+def test_spot_starts_at_full_volume(radio, add_track):
+    a, spot = add_track(real=True, seconds=6, freq=400), add_track("ad", real=True, seconds=3, freq=1000)
+    queue(a, spot)
+    out = radio.run(6)
+    assert tone_level(out[int(5.1 * RATE) : int(5.3 * RATE)], 1000) == pytest.approx(0.5, abs=0.03)
+
+
+def test_overlay_ducks_music_and_restores_it(radio, add_track):
+    song, spot = (
+        add_track(real=True, seconds=20, freq=400),
+        add_track("jingle", real=True, seconds=2, freq=1000),
+    )
+    queue(song)
+    radio.run(2)
+    started = radio.on_air().started_at
+    radio.play_over(get_item(spot))
+    out = radio.run(1.5)[RATE:]
+    assert tone_level(out, 1000) == pytest.approx(0.5, abs=0.03)
+    assert tone_level(out, 400) == pytest.approx(0.11, abs=0.02)
+    state = radio.on_air()
+    assert (state.item.track_id, state.overlay.track_id, state.started_at) == (song, spot, started)
+    out = radio.run(4)[-RATE:]
+    assert tone_level(out, 400) == pytest.approx(0.5, abs=0.03)
+    assert tone_level(out, 1000) < 0.01
+    assert radio.on_air().overlay is None
+
+
+def test_play_now_and_skip(radio, add_track):
+    song, spot = add_track(real=True, seconds=20, freq=400), add_track("ad", real=True, seconds=10, freq=1000)
+    queue(song, song)
+    radio.run(2)
+    radio.play_now(get_item(spot))
+    assert tone_level(radio.run(2)[-RATE // 2 :], 1000) == pytest.approx(0.5, abs=0.03)
+    assert radio.on_air().item.track_id == spot
+    radio.skip()
+    out = radio.run(2)[-RATE // 2 :]
+    assert tone_level(out, 400) == pytest.approx(0.5, abs=0.03)
+    assert tone_level(out, 1000) < 0.01
+
+
+def test_missing_file_does_not_stop_the_show(radio, add_track):
+    queue(add_track(seconds=5), add_track(real=True, seconds=5))
+    assert tone_level(radio.run(3)[-RATE:], 440) == pytest.approx(0.5, abs=0.02)
+
+
+def test_many_transitions_leave_no_processes_behind(radio, add_track):
+    for _ in range(3):
+        add_track(real=True, seconds=3)
+    radio.run(60)
+    assert len(radio.fading) <= 1
+    with db.connect() as con:
+        assert con.execute("SELECT count(*) FROM plays").fetchone()[0] >= 25
+
+
+def test_soft_limit_keeps_quiet_parts_and_never_clips():
+    x = np.array([[0.5, -0.5], [1.7, -3.0]], dtype=np.float32)
+    y = soft_limit(x.copy())
+    assert (y[0] == x[0]).all()
+    assert 0.8 < y[1][0] < 1 and -1 <= y[1][1] < -0.8

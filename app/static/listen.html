@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0b1411">
+  <title>Radio</title>
+  <link rel="icon" href="/static/icon.svg">
+  <link rel="stylesheet" href="/static/common.css">
+  <link rel="stylesheet" href="/static/listen.css">
+  <script type="module" src="/static/listen.js"></script>
+</head>
+<body class="glass listen">
+  <header>
+    <div>
+      <p class="station" id="station">&nbsp;</p>
+      <p class="tagline" id="tagline"></p>
+    </div>
+    <nav>
+      <a href="/admin" id="to-admin" hidden>Verwaltung</a>
+      <button class="text" id="logout" hidden>Abmelden</button>
+    </nav>
+  </header>
+
+  <main>
+    <div class="set">
+      <button class="eye" id="eye" aria-pressed="false" aria-label="Radio einschalten">
+        <span class="phosphor"></span>
+        <span class="cap"><svg viewBox="0 0 24 24" aria-hidden="true"><path id="eye-icon" d="M8 5v14l11-7z"/></svg></span>
+      </button>
+      <div class="now" aria-live="polite">
+        <h1 id="title">&nbsp;</h1>
+        <p id="artist"></p>
+        <p class="hint" id="hint">Zum Einschalten auf das grüne Auge drücken</p>
+      </div>
+    </div>
+
+    <div class="dial" id="dial" role="img" aria-label="Position im Titel">
+      <svg id="scale" preserveAspectRatio="none"></svg>
+      <ol id="marks"></ol>
+      <i class="needle" id="needle"></i>
+    </div>
+
+    <label class="volume" id="volume-row">Lautstärke <input type="range" id="volume" min="0" max="1" step="0.01"></label>
+
+    <div class="below">
+      <section>
+        <h2>Zuletzt gespielt</h2>
+        <ol class="recent" id="recent"></ol>
+      </section>
+      <section>
+        <h2>Auf anderen Geräten hören</h2>
+        <p class="dim">Diese Adresse in VLC, Sonos oder ein Internetradio eintragen. Sie gilt nur für dein Konto, also nicht weitergeben.</p>
+        <button class="outline" id="copy">Stream-Adresse kopieren</button>
+        <input class="address" id="address" readonly hidden aria-label="Stream-Adresse">
+      </section>
+    </div>
+  </main>
+  <audio id="audio" preload="none"></audio>
+</body>
+</html>

@@ -1,0 +1,524 @@
+"""HTTP-Schnittstelle: Seiten, Stream und Verwaltung."""
+
+import asyncio
+import base64
+import logging
+import re
+import sqlite3
+import threading
+import time
+import uuid
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Annotated, Literal
+
+from fastapi import Body, Depends, FastAPI, HTTPException, Request, Response
+from fastapi.responses import FileResponse, RedirectResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+
+from . import auth, certs, config, db, ingest, settings
+from .auth import User
+from .engine import BURST_SECONDS, LEAD, Broadcaster, Engine, Mixer
+from .media import EXTENSIONS
+from .rotation import Rotation, get_item
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+
+STATIC = Path(__file__).parent / "static"
+COOKIE = "radio_session"
+Kind = Literal["music", "ad", "jingle"]
+Text = Annotated[str, StringConstraints(strip_whitespace=True, max_length=200)]
+Password = Annotated[str, StringConstraints(min_length=8, max_length=200)]
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    db.init()
+    auth.ensure_admin()
+    if config.CERT_AUTH:
+        certs.ensure_ca()
+    if config.YTDLP_AUTO_UPDATE:
+        threading.Thread(target=ingest.update_ytdlp_forever, daemon=True, name="yt-dlp-update").start()
+    app.state.throttle = auth.LoginThrottle()
+    app.state.ingest = ingest.Ingest()
+    app.state.broadcaster = Broadcaster()
+    app.state.mixer = Mixer(Rotation())
+    app.state.engine = Engine(app.state.mixer, asyncio.get_running_loop(), app.state.broadcaster)
+    app.state.engine.start()
+    yield
+    app.state.engine.stopping.set()
+
+
+app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+
+
+class SecurityHeaders:
+    HEADERS = [
+        (b"content-security-policy", b"default-src 'self'; style-src 'self' 'unsafe-inline'; "
+                                     b"frame-ancestors 'none'; base-uri 'none'; form-action 'self'"),
+        (b"x-content-type-options", b"nosniff"),
+        (b"referrer-policy", b"same-origin"),
+    ]  # fmt: skip
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        async def send_with_headers(message):
+            if message["type"] == "http.response.start":
+                message["headers"] = [*message["headers"], *self.HEADERS]
+            await send(message)
+
+        await self.app(scope, receive, send_with_headers if scope["type"] == "http" else send)
+
+
+app.add_middleware(SecurityHeaders)
+
+
+@app.exception_handler(ingest.IngestError)
+def ingest_error(_: Request, e: ingest.IngestError):
+    return Response(str(e), status_code=422, media_type="text/plain")
+
+
+# --- Anmeldung -------------------------------------------------------------------------------
+
+
+def find_user(request: Request) -> User | None:
+    if (token := request.cookies.get(COOKIE)) and (user := auth.by_session(token)):
+        return user
+    if config.CERT_AUTH and (serial := request.headers.get("x-client-cert-serial")):
+        return auth.by_cert(serial)
+    return None
+
+
+def require(role: str):
+    def check(request: Request) -> User:
+        user = find_user(request)
+        if not user:
+            raise HTTPException(401, "Bitte anmelden.")
+        if not user.can(role):
+            raise HTTPException(403, "Dafür fehlt die Berechtigung.")
+        return user
+
+    return check
+
+
+AsListener = Annotated[User, Depends(require("listener"))]
+AsDj = Annotated[User, Depends(require("dj"))]
+AsAdmin = Annotated[User, Depends(require("admin"))]
+
+
+class Login(BaseModel):
+    name: str = Field(max_length=100)
+    password: str = Field(max_length=200)
+
+
+@app.post("/api/login")
+def login(body: Login, request: Request, response: Response):
+    throttle: auth.LoginThrottle = request.app.state.throttle
+    ip = request.client.host
+    if throttle.blocked(ip):
+        raise HTTPException(429, "Zu viele Fehlversuche. Bitte in fünf Minuten noch einmal versuchen.")
+    user = auth.check_login(body.name.strip(), body.password)
+    if not user:
+        throttle.failed(ip)
+        raise HTTPException(401, "Name oder Passwort stimmt nicht.")
+    throttle.succeeded(ip)
+    response.set_cookie(
+        COOKIE, auth.open_session(user), max_age=config.SESSION_DAYS * 86400,
+        httponly=True, samesite="lax", secure=request.url.scheme == "https",
+    )  # fmt: skip
+    return {"role": user.role}
+
+
+@app.post("/api/logout", status_code=204)
+def logout(request: Request, response: Response):
+    if token := request.cookies.get(COOKIE):
+        auth.close_session(token)
+    response.delete_cookie(COOKIE)
+
+
+@app.get("/api/me")
+def me(user: AsListener):
+    return {
+        "id": user.id, "name": user.name, "role": user.role, "via": user.via,
+        "stream_key": user.stream_key, "cert_auth": config.CERT_AUTH,
+    }  # fmt: skip
+
+
+# --- Seiten ----------------------------------------------------------------------------------
+
+
+def page(name: str) -> FileResponse:
+    return FileResponse(STATIC / name, headers={"Cache-Control": "no-cache"})
+
+
+@app.get("/")
+def listen_page(request: Request):
+    return page("listen.html") if find_user(request) else RedirectResponse("/login", 303)
+
+
+@app.get("/login")
+def login_page():
+    return page("login.html")
+
+
+@app.get("/admin")
+def admin_page(request: Request):
+    user = find_user(request)
+    return page("admin.html") if user and user.can("dj") else RedirectResponse("/login?weiter=admin", 303)
+
+
+@app.get("/api/station")
+def station():
+    """Öffentlich, weil die Anmeldeseite den Namen anzeigt."""
+    cfg = settings.load()
+    return {"name": cfg.station_name, "tagline": cfg.tagline}
+
+
+@app.get("/healthz")
+def healthz(request: Request):
+    if not request.app.state.engine.healthy:
+        raise HTTPException(503, "Kein Signal")
+    return {"ok": True}
+
+
+# --- Hören -----------------------------------------------------------------------------------
+
+
+@app.api_route("/stream.mp3", methods=["GET", "HEAD"])
+async def stream(request: Request, key: str = ""):
+    user = await asyncio.to_thread(lambda: find_user(request) or (auth.by_stream_key(key) if key else None))
+    if not user:
+        raise HTTPException(401, "Bitte anmelden.")
+    headers = {"Cache-Control": "no-store", "X-Accel-Buffering": "no"}
+    if request.method == "HEAD":
+        return Response(media_type="audio/mpeg", headers=headers)
+
+    broadcaster: Broadcaster = request.app.state.broadcaster
+
+    async def chunks():
+        listener = broadcaster.subscribe(user.id, user.name)
+        try:
+            while (chunk := await listener.queue.get()) is not None:
+                yield chunk
+        finally:
+            broadcaster.drop(listener)
+
+    return StreamingResponse(chunks(), media_type="audio/mpeg", headers=headers)
+
+
+def on_air_json(request: Request, delay: float) -> dict:
+    mixer: Mixer = request.app.state.mixer
+    state = mixer.on_air(delay)
+
+    def show(item):
+        return item and {
+            "id": item.track_id, "kind": item.kind, "title": item.title, "artist": item.artist,
+            "length": round(item.length, 1),
+        }  # fmt: skip
+
+    return {
+        "track": show(state.item),
+        "position": round(max(0, time.time() - delay - state.started_at), 1) if state.item else 0,
+        "overlay": show(state.overlay),
+    }
+
+
+@app.get("/api/now")
+def now(request: Request, _: AsListener):
+    delay = LEAD + BURST_SECONDS  # so weit hängen Hörer hinter dem Mischer
+    with db.connect() as con:
+        recent = con.execute(
+            "SELECT title, artist, started_at FROM plays WHERE kind = 'music' AND started_at <= ? "
+            "ORDER BY id DESC LIMIT 11",
+            (time.time() - delay,),
+        ).fetchall()
+    return {**station(), **on_air_json(request, delay), "recent": [dict(r) for r in recent]}
+
+
+# --- Musikpool -------------------------------------------------------------------------------
+
+
+def track_for(user: User, track_id: int) -> sqlite3.Row:
+    """Liefert den Titel, wenn der Benutzer ihn bearbeiten darf: Admins alles, DJs ihre eigene Musik."""
+    with db.connect() as con:
+        row = con.execute("SELECT * FROM tracks WHERE id = ?", (track_id,)).fetchone()
+    if not row:
+        raise HTTPException(404, "Diesen Titel gibt es nicht mehr.")
+    if not user.can("admin") and (row["kind"] != "music" or row["added_by"] != user.id):
+        raise HTTPException(403, "Du kannst nur deine eigenen Titel ändern.")
+    return row
+
+
+def check_kind(user: User, kind: str) -> None:
+    if kind != "music" and not user.can("admin"):
+        raise HTTPException(403, "Werbung und Ansagen kann nur ein Admin verwalten.")
+
+
+@app.get("/api/tracks")
+def tracks(user: AsDj):
+    with db.connect() as con:
+        rows = con.execute(
+            "SELECT t.id, t.kind, t.title, t.artist, t.cue_out - t.cue_in AS length, t.enabled, t.added_by, "
+            "t.added_at, t.last_played, t.play_count, u.name AS added_by_name "
+            "FROM tracks t LEFT JOIN users u ON u.id = t.added_by "
+            "WHERE t.kind = 'music' OR ? ORDER BY t.added_at DESC",
+            (user.can("admin"),),
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+class TrackPatch(BaseModel):
+    title: Annotated[Text, Field(min_length=1)] | None = None
+    artist: Text | None = None
+    enabled: bool | None = None
+
+
+@app.patch("/api/tracks/{track_id}", status_code=204)
+def edit_track(track_id: int, body: TrackPatch, user: AsDj):
+    row = track_for(user, track_id)
+    new = {**dict(row), **body.model_dump(exclude_none=True)}
+    with db.connect() as con:
+        con.execute(
+            "UPDATE tracks SET title = ?, artist = ?, enabled = ? WHERE id = ?",
+            (new["title"], new["artist"], new["enabled"], track_id),
+        )
+
+
+@app.delete("/api/tracks/{track_id}", status_code=204)
+def delete_track(track_id: int, user: AsDj):
+    row = track_for(user, track_id)
+    with db.connect() as con:
+        con.execute("DELETE FROM tracks WHERE id = ?", (track_id,))
+    (config.MEDIA_DIR / row["file"]).unlink(missing_ok=True)
+
+
+@app.get("/api/tracks/{track_id}/audio")
+def preview(track_id: int, user: AsDj):
+    item = get_item(track_id)
+    if not item:
+        raise HTTPException(404, "Diesen Titel gibt es nicht mehr.")
+    check_kind(user, item.kind)
+    return FileResponse(item.path)
+
+
+@app.post("/api/upload", status_code=202)
+async def upload(request: Request, user: AsDj, filename: str, kind: Kind = "music"):
+    """Die Datei kommt als roher Request-Body, damit die Größengrenze schon beim Empfang greift."""
+    check_kind(user, kind)
+    suffix = Path(filename).suffix.lower()
+    if suffix not in EXTENSIONS:
+        raise HTTPException(415, f"Das Format {suffix or 'ohne Endung'} wird nicht unterstützt.")
+    ingest.check_disk()
+    max_mb = settings.load().max_upload_mb
+    path = config.TMP_DIR / f"up-{uuid.uuid4().hex}{suffix}"
+    size = 0
+    try:
+        with path.open("wb") as f:
+            async for chunk in request.stream():
+                size += len(chunk)
+                if size > max_mb * 1024 * 1024:
+                    raise HTTPException(413, f"Die Datei ist größer als die erlaubten {max_mb} MB.")
+                await asyncio.to_thread(f.write, chunk)
+        if not size:
+            raise HTTPException(422, "Die Datei ist leer.")
+    except BaseException:
+        path.unlink(missing_ok=True)
+        raise
+    return {"job": request.app.state.ingest.add_file(user.id, path, Path(filename).name, kind).id}
+
+
+class YoutubeLink(BaseModel):
+    url: str = Field(max_length=500)
+    kind: Kind = "music"
+
+
+@app.post("/api/youtube", status_code=202)
+def add_youtube(body: YoutubeLink, request: Request, user: AsDj):
+    check_kind(user, body.kind)
+    return {"job": request.app.state.ingest.add_youtube(user.id, body.url, body.kind).id}
+
+
+@app.get("/api/jobs")
+def jobs(request: Request, user: AsDj):
+    return request.app.state.ingest.list(None if user.can("admin") else user.id)
+
+
+@app.delete("/api/jobs", status_code=204)
+def clear_jobs(request: Request, user: AsDj):
+    request.app.state.ingest.clear_finished(None if user.can("admin") else user.id)
+
+
+# --- Sendung ---------------------------------------------------------------------------------
+
+
+@app.get("/api/live")
+def live(request: Request, user: AsDj):
+    with db.connect() as con:
+        queue = con.execute(
+            "SELECT q.id, q.added_by, t.id AS track_id, t.kind, t.title, t.artist, "
+            "t.cue_out - t.cue_in AS length, u.name AS added_by_name "
+            "FROM queue q JOIN tracks t ON t.id = q.track_id LEFT JOIN users u ON u.id = q.added_by "
+            "ORDER BY q.id"
+        ).fetchall()
+    listeners = list(request.app.state.broadcaster.listeners)
+    return {
+        **station(),
+        **on_air_json(request, LEAD),
+        "queue": [dict(r) for r in queue],
+        "listeners": len(listeners),
+        "listener_names": sorted({x.name for x in listeners}) if user.can("admin") else [],
+    }
+
+
+@app.post("/api/queue/{track_id}", status_code=204)
+def enqueue(track_id: int, user: AsDj):
+    item = get_item(track_id)
+    if not item:
+        raise HTTPException(404, "Diesen Titel gibt es nicht mehr.")
+    check_kind(user, item.kind)
+    with db.connect() as con:
+        if con.execute("SELECT count(*) FROM queue").fetchone()[0] >= 100:
+            raise HTTPException(409, "Die Warteschlange ist voll.")
+        con.execute("INSERT INTO queue (track_id, added_by) VALUES (?, ?)", (track_id, user.id))
+
+
+@app.delete("/api/queue/{queue_id}", status_code=204)
+def dequeue(queue_id: int, user: AsDj):
+    with db.connect() as con:
+        con.execute(
+            "DELETE FROM queue WHERE id = ? AND (added_by = ? OR ?)", (queue_id, user.id, user.can("admin"))
+        )
+
+
+@app.post("/api/live/skip", status_code=204)
+def skip(request: Request, _: AsAdmin):
+    request.app.state.mixer.skip()
+
+
+@app.post("/api/live/{mode}/{track_id}", status_code=204)
+def play(mode: Literal["now", "over"], track_id: int, request: Request, _: AsAdmin):
+    item = get_item(track_id)
+    if not item:
+        raise HTTPException(404, "Diesen Titel gibt es nicht mehr.")
+    mixer: Mixer = request.app.state.mixer
+    if mode == "now":
+        mixer.play_now(item)
+    elif item.kind == "music":
+        raise HTTPException(422, "Nur Spots und Ansagen lassen sich über die Musik legen.")
+    else:
+        mixer.play_over(item)
+
+
+# --- Einstellungen und Zugänge -----------------------------------------------------------------
+
+
+@app.get("/api/settings")
+def get_settings(_: AsDj):
+    return settings.load()
+
+
+@app.put("/api/settings")
+def put_settings(new: settings.Settings, _: AsAdmin):
+    settings.save(new)
+    return new
+
+
+@app.get("/api/users")
+def users(_: AsAdmin):
+    with db.connect() as con:
+        rows = con.execute("SELECT id, name, role, created_at FROM users ORDER BY name").fetchall()
+        issued = con.execute(
+            "SELECT serial, user_id, label, created_at, expires_at FROM certs ORDER BY created_at"
+        ).fetchall()
+    return [{**dict(r), "certs": [dict(c) for c in issued if c["user_id"] == r["id"]]} for r in rows]
+
+
+Role = Literal["listener", "dj", "admin"]
+
+
+class NewUser(BaseModel):
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=40)]
+    role: Role
+    password: Password
+
+
+@app.post("/api/users", status_code=201)
+def add_user(body: NewUser, _: AsAdmin):
+    try:
+        return {"id": auth.create_user(body.name, body.password, body.role)}
+    except sqlite3.IntegrityError:
+        raise HTTPException(409, f"Den Namen „{body.name}“ gibt es schon.") from None
+
+
+class UserPatch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    role: Role | None = None
+    password: Password | None = None
+
+
+def user_or_404(con, user_id: int) -> sqlite3.Row:
+    row = con.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+    if not row:
+        raise HTTPException(404, "Dieses Konto gibt es nicht mehr.")
+    return row
+
+
+def protect_last_admin(con, row: sqlite3.Row) -> None:
+    admins = con.execute("SELECT count(*) FROM users WHERE role = 'admin'").fetchone()[0]
+    if row["role"] == "admin" and admins == 1:
+        raise HTTPException(409, "Das ist das letzte Admin-Konto. Es muss mindestens eines geben.")
+
+
+@app.patch("/api/users/{user_id}", status_code=204)
+async def edit_user(user_id: int, body: UserPatch, request: Request, _: AsAdmin):
+    def change():
+        with db.connect() as con:
+            row = user_or_404(con, user_id)
+            if body.role and body.role != row["role"]:
+                protect_last_admin(con, row)
+                con.execute("UPDATE users SET role = ? WHERE id = ?", (body.role, user_id))
+        if body.password:
+            auth.set_password(user_id, body.password)
+
+    await asyncio.to_thread(change)
+    if body.password:
+        request.app.state.broadcaster.kick_user(user_id)
+
+
+@app.delete("/api/users/{user_id}", status_code=204)
+async def delete_user(user_id: int, request: Request, _: AsAdmin):
+    def delete():
+        with db.connect() as con:
+            protect_last_admin(con, user_or_404(con, user_id))
+            con.execute("DELETE FROM users WHERE id = ?", (user_id,))
+
+    await asyncio.to_thread(delete)
+    request.app.state.broadcaster.kick_user(user_id)
+
+
+@app.post("/api/users/{user_id}/certs", status_code=201)
+def add_cert(user_id: int, _: AsAdmin, label: Annotated[str, Body(embed=True, min_length=1, max_length=40)]):
+    if not config.CERT_AUTH:
+        raise HTTPException(409, "Zertifikate sind in dieser Installation nicht aktiviert.")
+    with db.connect() as con:
+        name = user_or_404(con, user_id)["name"]
+    bundle, password = certs.issue(user_id, name, label.strip())
+    slug = re.sub(r"\W+", "-", f"{name}-{label}").strip("-").lower()
+    return {"file": f"{slug}.p12", "password": password, "data": base64.b64encode(bundle).decode()}
+
+
+@app.delete("/api/certs/{serial}", status_code=204)
+async def revoke_cert(serial: str, request: Request, _: AsAdmin):
+    def revoke():
+        with db.connect() as con:
+            row = con.execute("DELETE FROM certs WHERE serial = ? RETURNING user_id", (serial,)).fetchone()
+            return row and row["user_id"]
+
+    if user_id := await asyncio.to_thread(revoke):
+        request.app.state.broadcaster.kick_user(user_id)
+
+
+app.mount("/static", StaticFiles(directory=STATIC), name="static")
