@@ -51,9 +51,53 @@ Passwort nötig. Verlorene Geräte lassen sich dort einzeln sperren.
 - `require_and_verify`: ohne Zertifikat kommt niemand auf die Seite. Vorher Zertifikate verteilen, auch das
   eigene. VLC, Sonos und Internetradios bleiben dann außen vor.
 
-**Eigener Reverse Proxy** (nginx, Traefik …): `FORWARDED_ALLOW_IPS` auf dessen Adresse setzen, Pufferung für
-`/stream.mp3` abschalten und das Upload-Limit des Proxys anheben. `CERT_AUTH` dabei nicht selbst setzen, denn
-damit vertraut das Radio einem Header, den nur der mitgelieferte Caddy sicher überschreibt.
+## Hinter nginx mit certbot
+
+Statt des mitgelieferten Caddy geht auch ein eigenes nginx auf demselben Server. Anmelden per Zertifikat
+gibt es dann nicht, `CERT_AUTH` darf hier auch nicht von Hand gesetzt werden. In der `.env` (ohne
+`COMPOSE_FILE` und `DOMAIN`):
+
+```bash
+HTTP_PORT=127.0.0.1:8090    # nur nginx erreicht den Container
+FORWARDED_ALLOW_IPS=*       # nur zusammen mit 127.0.0.1 sicher
+```
+
+`/etc/nginx/sites-available/radio`:
+
+```nginx
+server {
+    listen 80;
+    listen [::]:80;
+    server_name radio.example.de;
+
+    # Obergrenze für Uploads; die eigentliche Grenze steht in der Verwaltung
+    client_max_body_size 2000m;
+
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $remote_addr;    # überschreiben, nicht anhängen
+    proxy_set_header X-Forwarded-Proto $scheme;
+
+    location / {
+        proxy_pass http://127.0.0.1:8090;
+        proxy_request_buffering off;
+    }
+
+    location = /stream.mp3 {
+        proxy_pass http://127.0.0.1:8090;
+        proxy_buffering off;
+        proxy_read_timeout 1h;
+        access_log off;    # die Adresse enthält persönliche Schlüssel
+    }
+}
+```
+
+```bash
+apt install nginx certbot python3-certbot-nginx
+ln -s /etc/nginx/sites-available/radio /etc/nginx/sites-enabled/radio
+nginx -t && systemctl reload nginx
+certbot --nginx -d radio.example.de --redirect
+```
 
 ## Betrieb
 
