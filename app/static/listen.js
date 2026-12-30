@@ -2,7 +2,11 @@ import { $, api, clock, h, KIND } from "./common.js";
 
 const audio = $("#audio");
 const eye = $("#eye");
-let wanted = false; // will der Hörer Radio hören? Entscheidet über automatisches Neuverbinden.
+// off:     ausgeschaltet, keine Verbindung
+// on:      läuft; bricht die Verbindung ab, wird sie automatisch neu aufgebaut
+// standby: von außen angehalten (Auto, Sperrbildschirm, Anruf). Die Tonquelle bleibt gesetzt, denn nur
+//          so zeigen Handy und Android Auto den Sender weiter an und können ihn fortsetzen.
+let power = "off";
 let retry = 0;
 let retryTimer;
 let onAir = null;
@@ -21,7 +25,7 @@ function connect() {
 }
 
 function reconnect() {
-  if (!wanted) return;
+  if (power !== "on") return;
   retry += 1;
   $("#hint").textContent = "Verbindung unterbrochen, wird neu aufgebaut …";
   clearTimeout(retryTimer);
@@ -29,7 +33,7 @@ function reconnect() {
 }
 
 function turnOn() {
-  wanted = true;
+  power = "on";
   retry = 0;
   $("#hint").textContent = "Wird eingeschaltet …";
   showPower();
@@ -37,8 +41,15 @@ function turnOn() {
   connect();
 }
 
+function standby() {
+  power = "standby";
+  clearTimeout(retryTimer);
+  $("#hint").textContent = "Angehalten";
+  showPower();
+}
+
 function turnOff() {
-  wanted = false;
+  power = "off";
   clearTimeout(retryTimer);
   audio.pause();
   audio.removeAttribute("src"); // trennt die Verbindung; beim nächsten Einschalten geht es live weiter
@@ -48,14 +59,15 @@ function turnOff() {
 }
 
 function showPower() {
-  eye.classList.toggle("on", wanted);
-  if (!wanted) eye.classList.remove("tuning");
-  eye.setAttribute("aria-pressed", wanted);
-  eye.setAttribute("aria-label", wanted ? "Radio ausschalten" : "Radio einschalten");
-  $("#eye-icon").setAttribute("d", wanted ? "M7 7h10v10H7z" : "M8 5v14l11-7z");
+  const on = power === "on";
+  eye.classList.toggle("on", on);
+  if (!on) eye.classList.remove("tuning");
+  eye.setAttribute("aria-pressed", on);
+  eye.setAttribute("aria-label", on ? "Radio ausschalten" : "Radio einschalten");
+  $("#eye-icon").setAttribute("d", on ? "M7 7h10v10H7z" : "M8 5v14l11-7z");
 }
 
-eye.addEventListener("click", () => (wanted ? turnOff() : turnOn()));
+eye.addEventListener("click", () => (power === "on" ? turnOff() : turnOn()));
 
 audio.addEventListener("playing", () => {
   clearTimeout(retryTimer);
@@ -64,14 +76,17 @@ audio.addEventListener("playing", () => {
   $("#hint").textContent = "";
 });
 audio.addEventListener("waiting", () => {
-  if (!wanted) return;
+  if (power !== "on") return;
   clearTimeout(retryTimer);
   retryTimer = setTimeout(reconnect, 4000);
 });
 for (const event of ["error", "ended"]) audio.addEventListener(event, reconnect);
-// Pause von außen, z. B. über den Sperrbildschirm oder die Kopfhörertaste
 audio.addEventListener("pause", () => {
-  if (wanted && !audio.ended && !audio.error) turnOff();
+  if (power === "on" && !audio.ended && !audio.error) standby();
+});
+// Setzt das System selbst fort, etwa nach einem Anruf, geht es live weiter statt mit altem Ton.
+audio.addEventListener("play", () => {
+  if (power === "standby") turnOn();
 });
 
 const volume = $("#volume");
@@ -91,11 +106,12 @@ if (audio.volume !== 0.5) {
 // --- Magisches Auge --------------------------------------------------------------------------
 
 // Der Pegel wird an einer Kopie des Signals gemessen. Wo der Browser das nicht kann (Safari),
-// leuchtet das Auge ruhig, und die Wiedergabe im Hintergrund bleibt ungestört.
+// leuchtet das Auge ruhig. Auf Handys und Tablets entfällt die Messung: Dort läuft das Radio meist im
+// Hintergrund, und die Wiedergabe soll sich für das System wie bei jedem anderen Sender verhalten.
 let meter;
 function startMeter() {
   const capture = audio.captureStream ?? audio.mozCaptureStream;
-  if (meter || !capture || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  if (meter || !capture || matchMedia("(prefers-reduced-motion: reduce), (pointer: coarse)").matches) return;
   meter = new AudioContext();
   const analyser = meter.createAnalyser();
   analyser.fftSize = 1024;
@@ -111,7 +127,7 @@ function startMeter() {
   let level = 0;
   const draw = () => {
     requestAnimationFrame(draw);
-    if (!wanted) {
+    if (power !== "on") {
       eye.style.removeProperty("--shadow");
       return;
     }
@@ -180,6 +196,7 @@ async function refresh() {
         title: $("#title").textContent,
         artist: $("#artist").textContent,
         album: now.name,
+        artwork: [{ src: "/static/cover.png", sizes: "512x512", type: "image/png" }],
       });
     }
   }
@@ -192,7 +209,7 @@ function recentRow({ title, artist, started_at }) {
 
 if ("mediaSession" in navigator) {
   navigator.mediaSession.setActionHandler("play", turnOn);
-  navigator.mediaSession.setActionHandler("pause", turnOff);
+  navigator.mediaSession.setActionHandler("pause", () => audio.pause());
   navigator.mediaSession.setActionHandler("stop", turnOff);
 }
 

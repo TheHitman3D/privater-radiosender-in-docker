@@ -521,4 +521,13 @@ async def revoke_cert(serial: str, request: Request, _: AsAdmin):
         request.app.state.broadcaster.kick_user(user_id)
 
 
-app.mount("/static", StaticFiles(directory=STATIC), name="static")
+class Static(StaticFiles):
+    """Der Browser fragt immer nach, ob es eine neue Version gibt, damit Updates sofort ankommen."""
+
+    def file_response(self, *args, **kwargs):
+        response = super().file_response(*args, **kwargs)
+        response.headers["Cache-Control"] = "no-cache"
+        return response
+
+
+app.mount("/static", Static(directory=STATIC), name="static")

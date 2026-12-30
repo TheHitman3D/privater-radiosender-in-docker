@@ -167,7 +167,8 @@ class Mixer:
         for entry in reversed(entries):
             if entry.since <= at:
                 return entry
-        return entries[0]
+        # Kurz nach dem Start gibt es noch keinen Verzug: Hörer hören gleich den ersten Titel.
+        return next((e for e in entries if e.item), entries[0])
 
     # --- Ablauf ------------------------------------------------------------------------
 

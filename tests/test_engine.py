@@ -48,6 +48,12 @@ def test_silence_without_music_then_starts_by_itself(radio, add_track):
     assert tone_level(radio.run(4)[-RATE:], 440) == pytest.approx(0.5, abs=0.02)
 
 
+def test_first_song_is_shown_right_after_start(radio, add_track):
+    song = add_track(real=True, seconds=20)
+    radio.run(1)
+    assert radio.on_air(delay=5).item.track_id == song
+
+
 def test_songs_crossfade_without_gap(radio, add_track):
     a, b = add_track(real=True, seconds=6, freq=400), add_track(real=True, seconds=6, freq=1000)
     queue(a, b)

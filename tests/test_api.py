@@ -56,6 +56,12 @@ def test_everything_needs_a_login(server):
                 assert r.status_code == 401, f"{method} {path}: {r.status_code}"
 
 
+def test_updates_reach_the_browser(server):
+    r = server.get("/static/listen.js")
+    assert r.headers["cache-control"] == "no-cache"
+    assert server.get("/static/listen.js", headers={"if-none-match": r.headers["etag"]}).status_code == 304
+
+
 def test_listener_cannot_administrate(login):
     oma = login("oma")
     assert oma.get("/").status_code == 200
