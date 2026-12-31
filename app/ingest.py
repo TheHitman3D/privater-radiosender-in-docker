@@ -188,11 +188,33 @@ def _ytdlp(*args: str) -> list[str]:
     return cmd
 
 
-def _ytdlp_error(stderr: str) -> IngestError:
+def _ytdlp_error(stderr: str, what: str = "YouTube-Download") -> IngestError:
     lines = [x for x in stderr.splitlines() if x.startswith("ERROR:")]
     detail = re.sub(r"^ERROR:\s*(\[[^\]]+\]\s*)?", "", lines[-1]) if lines else "unbekannter Fehler"
     log.warning("yt-dlp: %s", stderr.strip()[-2000:])
-    return IngestError(f"YouTube-Download fehlgeschlagen: {detail[:300]}")
+    return IngestError(f"{what} fehlgeschlagen: {detail[:300]}")
+
+
+def search_youtube(text: str, count: int = 6) -> list[dict]:
+    """Treffer der YouTube-Suche, ohne etwas herunterzuladen."""
+    r = subprocess.run(
+        _ytdlp("--flat-playlist", "--dump-single-json", "--", f"ytsearch{count}:{text}"),
+        capture_output=True, text=True, timeout=60,
+    )  # fmt: skip
+    if r.returncode:
+        raise _ytdlp_error(r.stderr, "YouTube-Suche")
+    limit = settings.load().max_seconds("music")
+    return [
+        {
+            "video": e["id"],
+            "title": e.get("title") or e["id"],
+            "channel": e.get("channel") or e.get("uploader") or "",
+            "length": e.get("duration"),
+            "too_long": (e.get("duration") or 0) > limit,
+        }
+        for e in json.loads(r.stdout).get("entries") or []
+        if _YT_ID.fullmatch(e.get("id") or "") and e.get("live_status") not in ("is_live", "is_upcoming")
+    ]
 
 
 def update_ytdlp_forever() -> None:
@@ -236,22 +258,23 @@ class Ingest:
     def add_file(self, user_id: int, path: Path, filename: str, kind: str) -> Job:
         return self._submit(user_id, filename, kind, self._from_file, path, filename)
 
-    def add_youtube(self, user_id: int, url: str, kind: str) -> Job:
+    def add_youtube(self, user_id: int, url: str, kind: str, after=None) -> Job:
+        """`after(job)` wird aufgerufen, wenn die Aufnahme fertig oder gescheitert ist."""
         video = youtube_id(url)
         check_disk()
         self._check_duplicate(f"yt:{video}")
-        return self._submit(user_id, f"YouTube {video}", kind, self._from_youtube, video)
+        return self._submit(user_id, f"YouTube {video}", kind, self._from_youtube, video, after=after)
 
-    def _submit(self, user_id, label, kind, work, *args) -> Job:
+    def _submit(self, user_id, label, kind, work, *args, after=None) -> Job:
         job = Job(next(self._ids), user_id, label, kind)
         with self._lock:
             self.jobs[job.id] = job
             while len(self.jobs) > self.KEEP:
                 self.jobs.popitem(last=False)
-        self._pool.submit(self._run, job, work, *args)
+        self._pool.submit(self._run, job, after, work, *args)
         return job
 
-    def _run(self, job: Job, work, *args) -> None:
+    def _run(self, job: Job, after, work, *args) -> None:
         try:
             work(job, *args)
             job.state = "done"
@@ -262,6 +285,11 @@ class Ingest:
         except Exception:
             log.exception("Aufnahme fehlgeschlagen: %s", job.label)
             job.state, job.error = "error", "Unerwarteter Fehler. Details stehen im Container-Log."
+        if after:
+            try:
+                after(job)
+            except Exception:
+                log.exception("Nacharbeit fehlgeschlagen: %s", job.label)
 
     @staticmethod
     def _check_duplicate(source: str) -> None:

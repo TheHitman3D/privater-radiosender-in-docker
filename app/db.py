@@ -17,6 +17,15 @@ CREATE TABLE IF NOT EXISTS users (
 CREATE TABLE IF NOT EXISTS sessions (
     token_hash TEXT PRIMARY KEY,
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    expires_at REAL NOT NULL,
+    device TEXT,     -- nur bei Geräten, die per Einmal-Link freigeschaltet wurden
+    last_seen REAL
+);
+-- Einmal-Links: Jeder schaltet genau ein Gerät frei und wird dabei gelöscht.
+CREATE TABLE IF NOT EXISTS invites (
+    token_hash TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_at REAL NOT NULL,
     expires_at REAL NOT NULL
 );
 CREATE TABLE IF NOT EXISTS certs (
@@ -61,6 +70,16 @@ CREATE TABLE IF NOT EXISTS schedules (
     mode TEXT CHECK (mode IN ('over', 'now', 'next')),
     before_id INTEGER REFERENCES tracks(id) ON DELETE CASCADE
 );
+CREATE TABLE IF NOT EXISTS wishes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    artist TEXT NOT NULL,
+    title TEXT NOT NULL,
+    video TEXT NOT NULL DEFAULT '',  -- YouTube-ID, falls ein Link dabei war
+    state TEXT NOT NULL DEFAULT 'open' CHECK (state IN ('open', 'loading', 'accepted', 'declined')),
+    error TEXT NOT NULL DEFAULT '',  -- warum die letzte Annahme gescheitert ist
+    created_at REAL NOT NULL
+);
 CREATE TABLE IF NOT EXISTS plays (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     kind TEXT NOT NULL,
@@ -95,6 +114,11 @@ def init() -> None:
         con.execute("PRAGMA journal_mode = WAL")
         con.executescript(SCHEMA)
         # Spalten, die älteren Datenbanken noch fehlen
-        for table, column in (("tracks", "round_done"), ("queue", "planned")):
+        for table, column, kind in (
+            ("tracks", "round_done", "INTEGER NOT NULL DEFAULT 0"),
+            ("queue", "planned", "INTEGER NOT NULL DEFAULT 0"),
+            ("sessions", "device", "TEXT"),
+            ("sessions", "last_seen", "REAL"),
+        ):
             if column not in {r["name"] for r in con.execute(f"PRAGMA table_info({table})")}:
-                con.execute(f"ALTER TABLE {table} ADD COLUMN {column} INTEGER NOT NULL DEFAULT 0")
+                con.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")

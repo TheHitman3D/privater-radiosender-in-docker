@@ -20,7 +20,7 @@
       <button id="skip" data-role="admin" hidden>Überspringen</button>
     </div>
     <nav id="tabs">
-      <a href="#/sendung">Sendung</a>
+      <a href="#/sendung">Sendung<span class="badge" id="wish-count" hidden></span></a>
       <a href="#/musik">Musik</a>
       <a href="#/spots" data-role="admin" hidden>Werbung &amp; Ansagen</a>
       <a href="#/einstellungen" data-role="admin" hidden>Einstellungen</a>
@@ -45,6 +45,10 @@
         <div id="carts"></div>
       </div>
       <div>
+        <div class="wish-box" data-role="admin" hidden>
+          <h1>Liedwünsche</h1>
+          <ul class="list" id="wishes"></ul>
+        </div>
         <h1>Warteschlange</h1>
         <p class="dim">Läuft vor dem Zufallsprogramm, von oben nach unten.</p>
         <ol class="list" id="queue"></ol>
@@ -134,15 +138,24 @@
     </section>
 
     <section id="zugaenge" hidden>
+      <form id="new-invite" class="new-user first">
+        <h1>Per Link einladen</h1>
+        <p class="dim">Wer den Link öffnet, kann ohne Passwort hören. Er funktioniert einmal und schaltet genau ein Gerät frei.</p>
+        <div class="row">
+          <label>Name <input name="name" required maxlength="40" autocomplete="off"></label>
+          <button class="solid">Link erstellen</button>
+        </div>
+        <p class="error" role="alert"></p>
+      </form>
       <h1>Zugänge</h1>
       <dl class="roles dim">
-        <div><dt>Hören</dt><dd>nur die Radioseite und den Stream</dd></div>
-        <div><dt>DJ</dt><dd>zusätzlich Musik beisteuern und wünschen, eigene Titel ändern</dd></div>
+        <div><dt>Hören</dt><dd>die Radioseite mit Stream und Liedwünschen</dd></div>
+        <div><dt>DJ</dt><dd>zusätzlich Musik hochladen und einreihen, eigene Titel ändern</dd></div>
         <div><dt>Admin</dt><dd>alles</dd></div>
       </dl>
       <ul class="list" id="users"></ul>
       <form id="new-user" class="new-user">
-        <h2>Zugang anlegen</h2>
+        <h2>Zugang mit Passwort anlegen</h2>
         <div class="row">
           <label>Name <input name="name" required maxlength="40" autocomplete="off"></label>
           <label>Rolle <select name="role"><option value="listener">Hören</option><option value="dj">DJ</option><option value="admin">Admin</option></select></label>
@@ -189,6 +202,24 @@
     <h2 id="ask-title"></h2>
     <label><span id="ask-label"></span> <input name="value" required autocomplete="off"></label>
     <div class="row end"><button value="cancel" formnovalidate>Abbrechen</button><button class="solid" value="ok" id="ask-ok"></button></div>
+  </form></dialog>
+  <dialog id="link-ready"><form method="dialog">
+    <h2 id="link-title"></h2>
+    <input id="link" readonly aria-label="Einladungslink">
+    <p class="dim">Der Link wird nur jetzt angezeigt. Er gilt für ein Gerät und bis zum <span id="link-until"></span>.</p>
+    <div class="row end"><button type="button" id="link-share" hidden>Teilen</button><button type="button" id="link-copy">Kopieren</button><button class="solid">Fertig</button></div>
+  </form></dialog>
+  <dialog id="find-song"><form method="dialog">
+    <h2 id="find-title"></h2>
+    <p class="error" id="find-problem"></p>
+    <p class="dim" id="find-hint"></p>
+    <ul class="list" id="find-results"></ul>
+    <div class="paste">
+      <label for="find-url">Oder einen YouTube-Link einfügen</label>
+      <div class="row"><input id="find-url" placeholder="https://www.youtube.com/watch?v=…" autocomplete="off"><button type="button" id="find-paste">Übernehmen</button></div>
+    </div>
+    <p class="error" id="find-error" role="alert"></p>
+    <div class="row end"><button>Abbrechen</button></div>
   </form></dialog>
   <dialog id="cert-ready"><form method="dialog">
     <h2>Zertifikat erstellt</h2>

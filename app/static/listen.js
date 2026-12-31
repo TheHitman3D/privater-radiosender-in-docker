@@ -213,12 +213,47 @@ if ("mediaSession" in navigator) {
   navigator.mediaSession.setActionHandler("stop", turnOff);
 }
 
+// --- Liedwünsche -----------------------------------------------------------------------------
+
+const WISH = { open: "wartet auf Zusage", loading: "angenommen", accepted: "angenommen", declined: "abgelehnt" };
+
+async function loadWishes() {
+  const wishes = await api("GET", "/api/wishes/mine").catch(() => null);
+  if (!wishes) return;
+  $("#my-wishes").replaceChildren(...wishes.map((w) =>
+    h("li", {},
+      h("span", {}, w.title, h("span", { className: "by" }, ` – ${w.artist}`)),
+      h("span", { className: w.state === "open" ? "by" : w.state }, WISH[w.state]),
+      w.state === "open" && h("button", {
+        className: "text", "aria-label": `Wunsch „${w.title}“ zurückziehen`,
+        onclick: () => api("DELETE", `/api/wishes/${w.id}`).catch(() => {}).then(loadWishes),
+      }, "Zurückziehen"))));
+}
+
+$("#wish").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const form = event.target;
+  const button = form.querySelector("button");
+  button.disabled = true;
+  $("#wish-error").textContent = "";
+  try {
+    await api("POST", "/api/wishes", Object.fromEntries(new FormData(form)));
+    form.reset();
+    loadWishes();
+  } catch (error) {
+    $("#wish-error").textContent = error.message;
+  }
+  button.disabled = false;
+});
+
 // --- Start -----------------------------------------------------------------------------------
 
 const me = await api("GET", "/api/me");
 // Wer per Zertifikat hört, kann sich für die Verwaltung zusätzlich mit Passwort anmelden.
 $("#to-admin").hidden = me.role === "listener" && me.via !== "cert";
-$("#logout").hidden = me.via === "cert";
+// Ein per Link freigeschaltetes Gerät käme nach dem Abmelden ohne neuen Link nicht mehr herein.
+$("#logout").hidden = me.via !== "session";
+$("#other-devices").hidden = !me.stream_key;
 $("#logout").addEventListener("click", async () => {
   await api("POST", "/api/logout");
   location.href = "/login";
@@ -239,5 +274,7 @@ $("#copy").addEventListener("click", async () => {
 });
 
 refresh();
+loadWishes();
 setInterval(refresh, 4000);
+setInterval(loadWishes, 15000);
 setInterval(moveNeedle, 1000);

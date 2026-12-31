@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Einladung</title>
+  <link rel="icon" href="/static/icon.svg">
+  <link rel="stylesheet" href="/static/common.css">
+  <link rel="stylesheet" href="/static/listen.css">
+  <script type="module" src="/static/invite.js"></script>
+</head>
+<body class="glass login">
+  <main>
+    <h1 class="station" id="station">&nbsp;</h1>
+    <div class="invite" id="invite" hidden>
+      <p id="greeting"></p>
+      <p class="dim">Der Link funktioniert nur einmal. Öffne ihn deshalb in dem Browser, mit dem du hören willst.</p>
+      <button class="solid" id="redeem">Dieses Gerät freischalten</button>
+    </div>
+    <p class="error" id="error" role="alert"></p>
+    <a class="solid" id="to-radio" href="/" hidden>Zum Radio</a>
+  </main>
+</body>
+</html>

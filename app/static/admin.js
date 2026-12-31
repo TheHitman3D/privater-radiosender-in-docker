@@ -7,6 +7,7 @@ for (const el of document.querySelectorAll('[data-role="admin"]')) el.hidden = !
 let cfg = await api("GET", "/api/settings");
 let tracks = [];
 let live = null;
+let wishes = [];
 
 // --- Kleine Helfer ---------------------------------------------------------------------------
 
@@ -49,11 +50,10 @@ function dangerButton(label, confirmLabel, action) {
 }
 
 const ago = (time) => {
-  if (!time) return "noch nie gelaufen";
   const minutes = Math.round((Date.now() / 1000 - time) / 60);
-  if (minutes < 60) return `lief vor ${Math.max(1, minutes)} Min.`;
-  if (minutes < 48 * 60) return `lief vor ${Math.round(minutes / 60)} Std.`;
-  return `lief vor ${Math.round(minutes / 1440)} Tagen`;
+  if (minutes < 60) return `vor ${Math.max(1, minutes)} Min.`;
+  if (minutes < 48 * 60) return `vor ${Math.round(minutes / 60)} Std.`;
+  return `vor ${Math.round(minutes / 1440)} Tagen`;
 };
 
 const fullTitle = (t) => (t.artist ? `${t.artist} – ${t.title}` : t.title);
@@ -96,8 +96,15 @@ function showTab() {
     else a.removeAttribute("aria-current");
     $(`#${a.hash.slice(2)}`).hidden = a !== active;
   }
-  document.title = `${active.textContent} – ${live?.name ?? "Radio"}`;
+  showTitle();
   if (active.hash === "#/zugaenge") loadUsers();
+}
+
+/** Offene Wünsche stehen auch im Titel, damit man sie bei anderen Browser-Tabs im Vordergrund sieht. */
+function showTitle() {
+  const waiting = wishes.filter((w) => w.state === "open").length;
+  const tab = $("#tabs a[aria-current]").firstChild.textContent;
+  document.title = `${waiting ? `(${waiting}) ` : ""}${tab} – ${live?.name ?? "Radio"}`;
 }
 addEventListener("hashchange", () => {
   showTab();
@@ -154,6 +161,101 @@ function renderQueue() {
     ...(rows.length ? rows : [h("li", { className: "dim" }, "Leer. Titel kommen unter „Musik“ über „Einreihen“ hierher.")]),
   );
 }
+
+// --- Liedwünsche -----------------------------------------------------------------------------
+
+const videoUrl = (id) => `https://www.youtube.com/watch?v=${id}`;
+const watch = (id, text) => h("a", { href: videoUrl(id), target: "_blank", rel: "noopener noreferrer" }, text);
+
+let wishesShown = "";
+async function refreshWishes() {
+  wishes = (await api("GET", "/api/wishes").catch(() => null)) ?? wishes;
+  const key = JSON.stringify(wishes);
+  if (key === wishesShown) return;
+  wishesShown = key;
+  const waiting = wishes.filter((w) => w.state === "open").length;
+  $("#wish-count").textContent = waiting;
+  $("#wish-count").hidden = !waiting;
+  $("#wishes").replaceChildren(
+    ...(wishes.length ? wishes.map(wishRow) : [h("li", { className: "dim" }, "Zurzeit keine.")]),
+  );
+  showTitle();
+}
+
+function wishRow(w) {
+  const from = w.track
+    ? [`, im Pool${fullTitle(w.track) === fullTitle(w) ? "" : ` als „${fullTitle(w.track)}“`}`]
+    : w.video ? [", ", watch(w.video, "YouTube-Link")] : [];
+  // Ohne Pool-Treffer und Link, oder wenn der Link nicht ging, muss man das Video erst aussuchen.
+  const search = !w.track && (!w.video || w.error);
+  const settle = (action, done) => run(action, done).then(() => Promise.all([refreshWishes(), refreshLive(), refreshJobs()]));
+  return h("li", {},
+    h("div", { className: "what" }, h("p", {}, fullTitle(w)), h("p", {}, `von ${w.user_name}`, from),
+      w.error && h("p", { className: "error" }, w.error)),
+    w.state === "loading"
+      ? h("p", { className: "dim" }, "Wird von YouTube geladen, läuft danach.")
+      : h("div", { className: "actions" },
+          h("button", {
+            onclick: search ? () => findSong(w) : () => settle(() => api("POST", `/api/wishes/${w.id}/accept`),
+              w.track ? `„${w.title}“ eingereiht` : `„${w.title}“ wird geladen und dann gespielt`),
+          }, search ? "Annehmen …" : "Annehmen"),
+          h("button", { onclick: () => settle(() => api("POST", `/api/wishes/${w.id}/decline`), "Abgelehnt") }, "Ablehnen")));
+}
+
+const findBox = $("#find-song");
+let finding = null;
+
+async function findSong(w) {
+  finding = w;
+  $("#find-title").textContent = fullTitle(w);
+  $("#find-problem").textContent = w.error;
+  $("#find-hint").textContent = "YouTube wird durchsucht …";
+  $("#find-error").textContent = "";
+  $("#find-url").value = "";
+  $("#find-results").replaceChildren();
+  findBox.showModal();
+  let hits;
+  try {
+    hits = await api("GET", `/api/wishes/${w.id}/search`);
+  } catch (error) {
+    if (finding !== w) return;
+    const query = encodeURIComponent(`${w.artist} ${w.title}`);
+    $("#find-hint").replaceChildren(`${error.message} `,
+      h("a", { href: `https://www.youtube.com/results?search_query=${query}`, target: "_blank", rel: "noopener noreferrer" }, "Selbst auf YouTube suchen"));
+    return;
+  }
+  if (finding !== w) return;
+  $("#find-hint").textContent = hits.length ? "Welche Aufnahme soll es sein?" : "Nichts gefunden.";
+  $("#find-results").replaceChildren(...hits.map((x) =>
+    h("li", {},
+      h("div", { className: "what" }, h("p", {}, watch(x.video, x.title)),
+        h("p", {}, [x.channel, x.length && clock(x.length), x.too_long && "zu lang"].filter(Boolean).join(", "))),
+      h("button", { type: "button", disabled: x.too_long, onclick: () => takeSong(videoUrl(x.video)) }, "Nehmen"))));
+}
+
+async function takeSong(url) {
+  $("#find-error").textContent = "";
+  try {
+    await api("POST", `/api/wishes/${finding.id}/accept`, { url });
+  } catch (error) {
+    $("#find-error").textContent = error.message;
+    return;
+  }
+  toast(`„${finding.title}“ angenommen`);
+  findBox.close();
+  refreshWishes();
+  refreshLive();
+  refreshJobs();
+}
+$("#find-paste").addEventListener("click", () => takeSong($("#find-url").value));
+$("#find-url").addEventListener("keydown", (event) => {
+  if (event.key !== "Enter") return;
+  event.preventDefault(); // sonst schließt die Eingabetaste das Fenster
+  takeSong(event.target.value);
+});
+findBox.addEventListener("close", () => (finding = null));
+
+// --- Spots abspielen -------------------------------------------------------------------------
 
 const MODES = {
   over: "Die Musik wird leiser und läuft unter dem Spot weiter.",
@@ -251,7 +353,7 @@ function trackRow(t) {
   return h("li", {},
     h("div", { className: t.enabled ? "what" : "what off" },
       h("p", {}, fullTitle(t)),
-      h("p", {}, [ago(t.last_played), t.kind !== "music" && t.play_count > 0 && `insgesamt ${t.play_count}-mal`, t.added_by_name && `von ${t.added_by_name}`].filter(Boolean).join(", "))),
+      h("p", {}, [t.last_played ? `lief ${ago(t.last_played)}` : "noch nie gelaufen", t.kind !== "music" && t.play_count > 0 && `insgesamt ${t.play_count}-mal`, t.added_by_name && `von ${t.added_by_name}`].filter(Boolean).join(", "))),
     h("span", { className: "time" }, clock(t.length)),
     mine && h("label", { className: "rotation" },
       h("input", { type: "checkbox", checked: Boolean(t.enabled), onchange: (e) => patch({ enabled: e.target.checked }) }),
@@ -564,6 +666,7 @@ $("#settings").addEventListener("submit", async (event) => {
 
 // --- Zugänge ---------------------------------------------------------------------------------
 
+const date = (time) => new Date(time * 1000).toLocaleDateString("de");
 const ROLES = { listener: "Hören", dj: "DJ", admin: "Admin" };
 
 async function loadUsers() {
@@ -573,22 +676,67 @@ async function loadUsers() {
 
 function userRow(u) {
   return h("li", {},
-    h("div", { className: "what" }, h("p", {}, u.name, u.id === me.id && " (du)")),
+    h("div", { className: "what" }, h("p", {}, u.name, u.id === me.id && " (du)"),
+      !u.has_password && h("p", {}, u.devices.length ? "Zugang per Link" : "Zugang per Link, noch kein Gerät freigeschaltet")),
     h("select", {
       "aria-label": `Rolle von ${u.name}`,
       onchange: (e) => run(() => api("PATCH", `/api/users/${u.id}`, { role: e.target.value }), "Rolle geändert").then(loadUsers),
     }, Object.entries(ROLES).map(([value, label]) => h("option", { value, selected: value === u.role }, label))),
     h("div", { className: "actions" },
-      h("button", { onclick: () => changePassword(u) }, "Passwort ändern"),
+      u.role !== "admin" && h("button", { onclick: () => run(() => api("POST", `/api/users/${u.id}/invites`)).then((link) => link && showLink(link, u.name)) }, "Neuer Geräte-Link"),
+      h("button", { onclick: () => changePassword(u) }, u.has_password ? "Passwort ändern" : "Passwort vergeben"),
       me.cert_auth && h("button", { onclick: () => issueCert(u) }, "Zertifikat erstellen"),
       u.id !== me.id && dangerButton("Löschen", "Wirklich löschen?", () =>
         run(() => api("DELETE", `/api/users/${u.id}`), `Zugang „${u.name}“ gelöscht`).then(loadUsers))),
+    u.devices.length + u.invites.length > 0 && h("ul", { className: "certs" },
+      u.devices.map((d) => h("li", {},
+        h("span", {}, `${d.device}, zuletzt da ${ago(d.last_seen)}`),
+        dangerButton("Sperren", "Wirklich sperren?", () =>
+          run(() => api("DELETE", `/api/devices/${d.id}`), "Gerät gesperrt").then(loadUsers)))),
+      u.invites.map((i) => h("li", {},
+        h("span", {}, `Offener Link, gültig bis ${date(i.expires_at)}`),
+        dangerButton("Zurückziehen", "Wirklich zurückziehen?", () =>
+          run(() => api("DELETE", `/api/invites/${i.id}`), "Link zurückgezogen").then(loadUsers))))),
     me.cert_auth && u.certs.length > 0 && h("ul", { className: "certs" }, u.certs.map((c) =>
       h("li", {},
-        h("span", {}, `Zertifikat „${c.label}“, gültig bis ${new Date(c.expires_at * 1000).toLocaleDateString("de")}`),
+        h("span", {}, `Zertifikat „${c.label}“, gültig bis ${date(c.expires_at)}`),
         dangerButton("Sperren", "Wirklich sperren?", () =>
           run(() => api("DELETE", `/api/certs/${c.serial}`), "Zertifikat gesperrt").then(loadUsers))))));
 }
+
+function showLink({ path, expires_at }, name) {
+  const link = location.origin + path;
+  $("#link-title").textContent = `Link für ${name}`;
+  $("#link-until").textContent = date(expires_at);
+  $("#link-copy").textContent = "Kopieren";
+  $("#link-copy").onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(link);
+      $("#link-copy").textContent = "Kopiert";
+    } catch {
+      $("#link").select(); // ohne HTTPS gibt es keinen Zugriff auf die Zwischenablage
+    }
+  };
+  $("#link-share").hidden = !navigator.share;
+  $("#link-share").onclick = () =>
+    navigator.share({ title: live?.name, text: `Hör rein bei ${live?.name ?? "meinem Radio"}:`, url: link }).catch(() => {});
+  dialog("#link-ready").then(loadUsers);
+  $("#link").value = link; // dialog() leert das Formular
+}
+
+$("#new-invite").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const form = event.target;
+  const error = form.querySelector(".error");
+  const name = form.elements.name.value.trim();
+  error.textContent = "";
+  try {
+    showLink(await api("POST", "/api/invites", { name }), name);
+    form.reset();
+  } catch (e) {
+    error.textContent = e.message;
+  }
+});
 
 async function changePassword(u) {
   const password = await ask(`Passwort für ${u.name}`, "Neues Passwort (mindestens 8 Zeichen)", "Passwort ändern", { minlength: 8 });
@@ -631,7 +779,11 @@ $("#new-user").addEventListener("submit", async (event) => {
 
 showSettings();
 showTab();
-refreshLive().then(showTab);
+refreshLive().then(showTitle);
+if (isAdmin) {
+  refreshWishes();
+  setInterval(refreshWishes, 5000);
+}
 loadTracks();
 refreshJobs();
 setInterval(refreshLive, 2500);

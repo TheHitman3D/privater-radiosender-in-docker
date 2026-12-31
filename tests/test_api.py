@@ -1,34 +1,11 @@
 import base64
 import time
 
-import pytest
+from conftest import PW
 from cryptography.hazmat.primitives.serialization import pkcs12
-from fastapi.testclient import TestClient
 
-from app import auth, config, db
+from app import config, db
 from app.main import app
-
-PW = "geheim123"
-
-
-@pytest.fixture
-def server(monkeypatch):
-    monkeypatch.setenv("ADMIN_PASSWORD", PW)
-    with TestClient(app) as client:
-        auth.create_user("dj", PW, "dj")
-        auth.create_user("oma", PW, "listener")
-        yield client
-
-
-@pytest.fixture
-def login(server):
-    def as_user(name, password=PW):
-        client = TestClient(app, client=(name, 1))
-        r = client.post("/api/login", json={"name": name, "password": password})
-        assert r.status_code == 200, r.text
-        return client
-
-    return as_user
 
 
 def wait_done(client):
@@ -41,12 +18,22 @@ def wait_done(client):
 
 
 def test_everything_needs_a_login(server):
-    public = {"/api/login", "/api/logout", "/login", "/healthz", "/api/station", "/static"}
+    public = {"/api/login", "/api/logout", "/login", "/healthz", "/api/station", "/static",
+              "/einladung", "/api/login/link", "/api/login/link/check"}  # fmt: skip
     for route in app.routes:
         if route.path in public:
             continue
         path = route.path.replace("{mode}", "now")
-        for name in ("track_id", "queue_id", "user_id", "serial", "plan_id"):
+        for name in (
+            "track_id",
+            "queue_id",
+            "user_id",
+            "serial",
+            "plan_id",
+            "wish_id",
+            "invite_id",
+            "device_id",
+        ):
             path = path.replace(f"{{{name}}}", "1")
         for method in route.methods:
             r = server.request(method, path, follow_redirects=False)

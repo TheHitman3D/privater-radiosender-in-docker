@@ -24,3 +24,5 @@ YTDLP_AUTO_UPDATE = _flag("YTDLP_AUTO_UPDATE", "1")
 
 MIN_FREE_DISK_MB = 500
 SESSION_DAYS = 30
+DEVICE_DAYS = 400  # länger merken sich Browser kein Cookie; jeder Besuch verlängert von vorn
+INVITE_DAYS = 7

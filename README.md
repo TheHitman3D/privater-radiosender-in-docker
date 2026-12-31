@@ -25,8 +25,10 @@ Sobald der erste Titel hochgeladen ist, geht der Sender los.
 | **Ansagen und Werbung** | Automatisch (Ansage alle *n* Titel, Werbeblock alle *n* Minuten) oder per Knopfdruck: über die Musik gelegt, sofort oder nach dem laufenden Titel. Aus der Rotation wird gezogen wie aus einem Lostopf: zufällig, aber jeder Spot kommt einmal dran, bevor sich einer wiederholt. Ohne Haken bei „in Rotation“ läuft ein Spot nur auf Knopfdruck oder nach Plan. |
 | **Sendeplan** | Spots zu festen Uhrzeiten (an Wochentagen oder einmalig) oder immer direkt vor einem bestimmten Lied. Es gilt die Uhr des Servers, die Zeitzone steht in der `.env` unter `TZ`. Termine, während der Sender aus war, werden nicht nachgeholt. |
 | **Klang** | Alle Titel werden auf gleiche Lautheit gebracht (−16 LUFS), Stille am Anfang und Ende entfällt, Musik wird überblendet. |
-| **Rollen** | *Hören*: nur Radio. *DJ*: zusätzlich Musik beisteuern und wünschen. *Admin*: alles. |
-| **Andere Geräte** | Jedes Konto hat eine eigene Stream-Adresse für VLC, Sonos oder Internetradios (auf der Hörerseite unten). Ein neues Passwort macht sie ungültig. |
+| **Liedwünsche** | Auf der Hörerseite Interpret und Titel angeben, auf Wunsch mit YouTube-Link. Der Admin nimmt unter *Sendung* an oder lehnt ab. Angenommene Lieder laufen als Nächstes. Fehlt das Lied im Pool, wird es von YouTube geholt, ohne Link wählt der Admin aus den Suchtreffern. |
+| **Einladen per Link** | Unter *Zugänge* einen Link für eine Person erstellen. Er funktioniert einmal, schaltet genau ein Gerät ohne Passwort frei und verfällt ungenutzt nach 7 Tagen. Jedes weitere Gerät braucht einen neuen Link, verlorene Geräte lassen sich einzeln sperren. |
+| **Rollen** | *Hören*: Radio und Liedwünsche. *DJ*: zusätzlich Musik hochladen und einreihen. *Admin*: alles. |
+| **Andere Geräte** | Jedes Konto mit Passwort hat eine eigene Stream-Adresse für VLC, Sonos oder Internetradios (auf der Hörerseite unten). Ein neues Passwort macht sie ungültig. |
 
 ## HTTPS und Zertifikate
 
@@ -145,6 +147,7 @@ python -m venv .venv && .venv/bin/pip install -r requirements-dev.txt   # ffmpeg
 | `app/engine.py` | Mischer, MP3-Kodierer und Verteilung an die Hörer |
 | `app/rotation.py` | entscheidet, was als Nächstes läuft |
 | `app/schedule.py` | Sendeplan: Uhrzeiten und „vor einem Lied“ |
+| `app/wishes.py` | Liedwünsche |
 | `app/ingest.py` | Uploads und YouTube prüfen und einmessen |
 | `app/main.py` | Seiten und API |
-| `app/auth.py`, `app/certs.py` | Konten, Sitzungen, Zertifikate |
+| `app/auth.py`, `app/certs.py` | Konten, Sitzungen, Einmal-Links, Zertifikate |

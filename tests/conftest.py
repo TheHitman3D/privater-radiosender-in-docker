@@ -2,8 +2,12 @@ import subprocess
 import time
 
 import pytest
+from fastapi.testclient import TestClient
 
-from app import config, db, settings
+from app import auth, config, db, settings
+from app.main import app
+
+PW = "geheim123"
 
 
 @pytest.fixture(autouse=True)
@@ -75,3 +79,23 @@ def add_track(tone):
             ).lastrowid
 
     return add
+
+
+@pytest.fixture
+def server(monkeypatch):
+    monkeypatch.setenv("ADMIN_PASSWORD", PW)
+    with TestClient(app) as client:
+        auth.create_user("dj", PW, "dj")
+        auth.create_user("oma", PW, "listener")
+        yield client
+
+
+@pytest.fixture
+def login(server):
+    def as_user(name, password=PW):
+        client = TestClient(app, client=(name, 1))
+        r = client.post("/api/login", json={"name": name, "password": password})
+        assert r.status_code == 200, r.text
+        return client
+
+    return as_user

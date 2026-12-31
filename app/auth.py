@@ -1,4 +1,4 @@
-"""Konten, Sitzungen und Login-Bremse.
+"""Konten, Sitzungen, Einmal-Links und Login-Bremse.
 
 Rollen bauen aufeinander auf: listener (hören) < dj (Musik beisteuern) < admin (alles).
 """
@@ -50,11 +50,13 @@ def _user(row, **overrides) -> User:
     return User(**{**fields, **overrides})
 
 
-def create_user(name: str, password: str, role: str) -> int:
+def create_user(name: str, password: str | None, role: str) -> int:
+    """Ohne Passwort kommt man nur über einen Einmal-Link hinein."""
+    pw_hash = hash_password(password) if password else ""
     with db.connect() as con:
         return con.execute(
             "INSERT INTO users (name, pw_hash, role, stream_key, created_at) VALUES (?, ?, ?, ?, ?)",
-            (name, hash_password(password), role, secrets.token_urlsafe(24), time.time()),
+            (name, pw_hash, role, secrets.token_urlsafe(24), time.time()),
         ).lastrowid
 
 
@@ -66,6 +68,7 @@ def set_password(user_id: int, password: str) -> None:
             (hash_password(password), secrets.token_urlsafe(24), user_id),
         )
         con.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
+        con.execute("DELETE FROM invites WHERE user_id = ?", (user_id,))
 
 
 def ensure_admin() -> None:
@@ -90,24 +93,29 @@ def ensure_admin() -> None:
 def check_login(name: str, password: str) -> User | None:
     with db.connect() as con:
         row = con.execute("SELECT * FROM users WHERE name = ?", (name,)).fetchone()
-    ok = _verify(password, row["pw_hash"] if row else _DUMMY_HASH)
-    return _user(row) if row and ok else None
+    stored = row["pw_hash"] if row else ""
+    ok = _verify(password, stored or _DUMMY_HASH)
+    return _user(row) if stored and ok else None
 
 
 def _token_hash(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
-def open_session(user: User) -> str:
+def _add_session(con, user_id: int, days: float, device: str | None = None) -> str:
     token = secrets.token_urlsafe(32)
     now = time.time()
-    with db.connect() as con:
-        con.execute("DELETE FROM sessions WHERE expires_at < ?", (now,))
-        con.execute(
-            "INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)",
-            (_token_hash(token), user.id, now + config.SESSION_DAYS * 86400),
-        )
+    con.execute("DELETE FROM sessions WHERE expires_at < ?", (now,))
+    con.execute(
+        "INSERT INTO sessions (token_hash, user_id, expires_at, device, last_seen) VALUES (?, ?, ?, ?, ?)",
+        (_token_hash(token), user_id, now + days * 86400, device, now),
+    )
     return token
+
+
+def open_session(user: User) -> str:
+    with db.connect() as con:
+        return _add_session(con, user.id, config.SESSION_DAYS)
 
 
 def close_session(token: str) -> None:
@@ -118,11 +126,69 @@ def close_session(token: str) -> None:
 def by_session(token: str) -> User | None:
     with db.connect() as con:
         row = con.execute(
-            "SELECT u.* FROM sessions s JOIN users u ON u.id = s.user_id "
+            "SELECT u.*, s.token_hash, s.device, s.last_seen FROM sessions s JOIN users u ON u.id = s.user_id "
             "WHERE s.token_hash = ? AND s.expires_at > ?",
+            (_token_hash(token), now := time.time()),
+        ).fetchone()
+        if not row:
+            return None
+        if not row["device"]:
+            return _user(row)
+        if now - row["last_seen"] > 3600:  # nicht bei jeder Anfrage schreiben
+            con.execute(
+                "UPDATE sessions SET last_seen = ?, expires_at = ? WHERE token_hash = ?",
+                (now, now + config.DEVICE_DAYS * 86400, row["token_hash"]),
+            )
+    return _user(row, via="link")
+
+
+def create_invite(user_id: int) -> tuple[str, float]:
+    """Neuer Einmal-Link. Gespeichert wird nur der Hash, der Link selbst ist später nicht mehr abrufbar."""
+    token = secrets.token_urlsafe(24)
+    now = time.time()
+    expires_at = now + config.INVITE_DAYS * 86400
+    with db.connect() as con:
+        con.execute("DELETE FROM invites WHERE expires_at < ?", (now,))
+        con.execute(
+            "INSERT INTO invites (token_hash, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)",
+            (_token_hash(token), user_id, now, expires_at),
+        )
+    return token, expires_at
+
+
+def invited_name(token: str) -> str | None:
+    """Für wen der Link ist, ohne ihn zu verbrauchen."""
+    with db.connect() as con:
+        row = con.execute(
+            "SELECT u.name FROM invites i JOIN users u ON u.id = i.user_id "
+            "WHERE i.token_hash = ? AND i.expires_at > ?",
             (_token_hash(token), time.time()),
         ).fetchone()
-    return _user(row) if row else None
+    return row["name"] if row else None
+
+
+def redeem_invite(token: str, device: str) -> str | None:
+    """Verbraucht den Link und liefert die Sitzung des Geräts. Beides geschieht zusammen oder gar nicht."""
+    with db.connect() as con:
+        row = con.execute(
+            "DELETE FROM invites WHERE token_hash = ? AND expires_at > ? RETURNING user_id",
+            (_token_hash(token), time.time()),
+        ).fetchone()
+        return _add_session(con, row["user_id"], config.DEVICE_DAYS, device) if row else None
+
+
+# Reihenfolge zählt: Chrome nennt sich auch Safari, Edge nennt sich auch Chrome.
+_SYSTEMS = {"iPhone": "iPhone", "iPad": "iPad", "Android": "Android", "Windows": "Windows",
+            "Macintosh": "Mac", "CrOS": "Chromebook", "Linux": "Linux"}  # fmt: skip
+_BROWSERS = {"Edg": "Edge", "OPR": "Opera", "SamsungBrowser": "Samsung Internet", "Firefox": "Firefox",
+             "FxiOS": "Firefox", "CriOS": "Chrome", "Chrome": "Chrome", "Safari": "Safari"}  # fmt: skip
+
+
+def device_name(user_agent: str) -> str:
+    """„Android, Chrome“, damit man seine Geräte in der Liste wiedererkennt."""
+    found = [next((name for mark, name in marks.items() if mark in user_agent), None)
+             for marks in (_SYSTEMS, _BROWSERS)]  # fmt: skip
+    return ", ".join(filter(None, found)) or "Unbekanntes Gerät"
 
 
 def by_stream_key(key: str) -> User | None:

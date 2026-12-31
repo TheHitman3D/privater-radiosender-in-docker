@@ -48,7 +48,18 @@
         <h2>Zuletzt gespielt</h2>
         <ol class="recent" id="recent"></ol>
       </section>
-      <section>
+      <section class="wishes">
+        <h2>Lied wünschen</h2>
+        <form id="wish">
+          <label>Interpret <input name="artist" required maxlength="120" autocomplete="off"></label>
+          <label>Titel <input name="title" required maxlength="120" autocomplete="off"></label>
+          <label>YouTube-Link, falls du einen hast <input name="url" inputmode="url" maxlength="500" autocomplete="off"></label>
+          <p class="error" id="wish-error" role="alert"></p>
+          <button class="outline">Wünschen</button>
+        </form>
+        <ul class="my-wishes" id="my-wishes" aria-live="polite"></ul>
+      </section>
+      <section id="other-devices">
         <h2>Auf anderen Geräten hören</h2>
         <p class="dim">Diese Adresse in VLC, Sonos oder ein Internetradio eintragen. Sie gilt nur für dein Konto, also nicht weitergeben.</p>
         <button class="outline" id="copy">Stream-Adresse kopieren</button>

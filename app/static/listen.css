@@ -20,6 +20,9 @@ button:disabled { opacity: .55; cursor: default; }
 .login label { display: grid; gap: .35rem; color: var(--lit-dim); }
 .login input { background: var(--glass-raised); border: 1px solid #5d7268; border-radius: 4px; padding: .65rem .75rem; color: var(--lit); }
 
+.invite { display: grid; gap: 1rem; }
+.login a.solid { display: block; text-align: center; text-decoration: none; background: var(--phosphor); color: var(--glass); border-radius: 4px; padding: .7rem 1rem; font-weight: 600; }
+
 /* Hörerseite */
 .listen header, .listen main { max-width: 68rem; margin: 0 auto; padding-inline: clamp(1.25rem, 4vw, 3rem); }
 .listen header { display: flex; justify-content: space-between; align-items: start; gap: 1.5rem; padding-block: 1.5rem; }
@@ -57,7 +60,7 @@ button:disabled { opacity: .55; cursor: default; }
 @keyframes tuning { from { opacity: .3; } to { opacity: .75; } }
 
 /* Skala: Zeitachse des laufenden Titels */
-.dial { position: relative; height: 5.25rem; border-block: 1px solid var(--glass-line); }
+.dial { position: relative; height: 5.25rem; border-block: 1px solid var(--glass-line); overflow: hidden; }
 .dial svg { position: absolute; inset: .75rem 0 auto; width: 100%; height: 1.5rem; }
 .dial line { stroke: var(--lit-dim); stroke-width: 1; vector-effect: non-scaling-stroke; }
 .dial line.minute { stroke: var(--lit); stroke-width: 2; }
@@ -72,7 +75,19 @@ button:disabled { opacity: .55; cursor: default; }
 .volume { display: flex; align-items: center; gap: 1rem; color: var(--lit-dim); padding-block: 1.5rem; }
 .volume input { accent-color: var(--lit); width: min(18rem, 60vw); }
 
-.below { display: grid; grid-template-columns: 3fr 2fr; gap: 3rem clamp(2rem, 6vw, 5rem); padding-block: 1.5rem 4rem; }
+.below { display: grid; grid-template-columns: 3fr 2fr; grid-template-rows: auto 1fr; gap: 3rem clamp(2rem, 6vw, 5rem); padding-block: 1.5rem 4rem; }
+.below > :first-child { grid-row: span 2; }
+.wishes form { display: grid; gap: .85rem; }
+.wishes label { display: grid; gap: .3rem; color: var(--lit-dim); }
+.wishes input { background: var(--glass-raised); border: 1px solid #5d7268; border-radius: 4px; padding: .55rem .7rem; color: var(--lit); min-width: 0; }
+.wishes .error:empty { display: none; }
+.wishes .outline { margin-top: 0; justify-self: start; }
+.my-wishes { margin-top: 1.25rem; }
+.my-wishes li { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 0 1rem; padding-block: .5rem; border-top: 1px solid var(--glass-line); }
+.my-wishes li > :first-child { flex: 1 1 100%; overflow-wrap: anywhere; }
+.my-wishes .by, .my-wishes .declined { color: var(--lit-dim); }
+.my-wishes .loading, .my-wishes .accepted { color: var(--phosphor); }
+.my-wishes button.text { padding: 0; }
 .recent li { display: grid; grid-template-columns: 3.5rem 1fr; padding-block: .5rem; border-top: 1px solid var(--glass-line); }
 .recent time { color: var(--lit-dim); font-variant-numeric: tabular-nums; }
 .recent span { overflow-wrap: anywhere; }
@@ -83,5 +98,7 @@ button:disabled { opacity: .55; cursor: default; }
 @media (max-width: 44rem) {
   .set { grid-template-columns: 1fr; justify-items: center; text-align: center; gap: 2.25rem; padding-top: 2rem; }
   .eye { width: 13rem; }
-  .below { grid-template-columns: 1fr; }
+  .below { grid-template-columns: 1fr; grid-template-rows: none; }
+  .below > :first-child { grid-row: auto; }
+  .below .wishes { order: -1; }
 }

@@ -18,7 +18,7 @@ from fastapi.responses import FileResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-from . import auth, certs, config, db, ingest, schedule, settings
+from . import auth, certs, config, db, ingest, schedule, settings, wishes
 from .auth import User
 from .engine import LEAD, LISTENER_DELAY, Broadcaster, Engine, Mixer
 from .media import EXTENSIONS
@@ -37,6 +37,7 @@ Password = Annotated[str, StringConstraints(min_length=8, max_length=200)]
 async def lifespan(app: FastAPI):
     db.init()
     auth.ensure_admin()
+    wishes.reopen_interrupted()
     if config.CERT_AUTH:
         certs.ensure_ca()
     if config.YTDLP_AUTO_UPDATE:
@@ -82,6 +83,11 @@ def ingest_error(_: Request, e: ingest.IngestError):
     return Response(str(e), status_code=422, media_type="text/plain")
 
 
+@app.exception_handler(wishes.WishError)
+def wish_error(_: Request, e: wishes.WishError):
+    return Response(str(e), status_code=409, media_type="text/plain")
+
+
 # --- Anmeldung -------------------------------------------------------------------------------
 
 
@@ -110,6 +116,13 @@ AsDj = Annotated[User, Depends(require("dj"))]
 AsAdmin = Annotated[User, Depends(require("admin"))]
 
 
+def set_session(request: Request, response: Response, token: str, days: int) -> None:
+    response.set_cookie(
+        COOKIE, token, max_age=days * 86400,
+        httponly=True, samesite="lax", secure=request.url.scheme == "https",
+    )  # fmt: skip
+
+
 class Login(BaseModel):
     name: str = Field(max_length=100)
     password: str = Field(max_length=200)
@@ -126,11 +139,31 @@ def login(body: Login, request: Request, response: Response):
         throttle.failed(ip)
         raise HTTPException(401, "Name oder Passwort stimmt nicht.")
     throttle.succeeded(ip)
-    response.set_cookie(
-        COOKIE, auth.open_session(user), max_age=config.SESSION_DAYS * 86400,
-        httponly=True, samesite="lax", secure=request.url.scheme == "https",
-    )  # fmt: skip
+    set_session(request, response, auth.open_session(user), config.SESSION_DAYS)
     return {"role": user.role}
+
+
+LinkToken = Annotated[str, Body(embed=True, max_length=100)]
+LINK_GONE = "Dieser Link ist abgelaufen oder wurde schon benutzt. Bitte frag nach einem neuen."
+
+
+@app.post("/api/login/link/check")
+def check_link(token: LinkToken, request: Request):
+    """Zeigt nur, für wen der Link ist. Verbraucht wird er erst auf Knopfdruck, denn Messenger rufen
+    Links für ihre Vorschau schon beim Verschicken auf.
+    """
+    if not (name := auth.invited_name(token)):
+        raise HTTPException(410, LINK_GONE)
+    user = find_user(request)
+    return {"name": name, "signed_in_as": user.name if user else None}
+
+
+@app.post("/api/login/link", status_code=204)
+def redeem_link(token: LinkToken, request: Request, response: Response):
+    device = auth.device_name(request.headers.get("user-agent", ""))
+    if not (session := auth.redeem_invite(token, device)):
+        raise HTTPException(410, LINK_GONE)
+    set_session(request, response, session, config.DEVICE_DAYS)
 
 
 @app.post("/api/logout", status_code=204)
@@ -143,8 +176,9 @@ def logout(request: Request, response: Response):
 @app.get("/api/me")
 def me(user: AsListener):
     return {
-        "id": user.id, "name": user.name, "role": user.role, "via": user.via,
-        "stream_key": user.stream_key, "cert_auth": config.CERT_AUTH,
+        "id": user.id, "name": user.name, "role": user.role, "via": user.via, "cert_auth": config.CERT_AUTH,
+        # Die Stream-Adresse funktioniert auf jedem Gerät, ein Einmal-Link soll aber nur für eines gelten.
+        "stream_key": None if user.via == "link" else user.stream_key,
     }  # fmt: skip
 
 
@@ -157,7 +191,18 @@ def page(name: str) -> FileResponse:
 
 @app.get("/")
 def listen_page(request: Request):
-    return page("listen.html") if find_user(request) else RedirectResponse("/login", 303)
+    user = find_user(request)
+    if not user:
+        return RedirectResponse("/login", 303)
+    response = page("listen.html")
+    if user.via == "link":
+        set_session(request, response, request.cookies[COOKIE], config.DEVICE_DAYS)
+    return response
+
+
+@app.get("/einladung")
+def invite_page():
+    return page("invite.html")
 
 
 @app.get("/login")
@@ -393,6 +438,57 @@ def dequeue(queue_id: int, user: AsDj):
         )
 
 
+# --- Liedwünsche -----------------------------------------------------------------------------
+
+Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
+Url = Annotated[str, StringConstraints(strip_whitespace=True, max_length=500)]
+
+
+class Wish(BaseModel):
+    artist: Name
+    title: Name
+    url: Url = ""
+
+
+@app.post("/api/wishes", status_code=201)
+def add_wish(body: Wish, user: AsListener):
+    return {"id": wishes.add(user.id, body.artist, body.title, body.url)}
+
+
+@app.get("/api/wishes/mine")
+def my_wishes(user: AsListener):
+    return wishes.mine(user.id)
+
+
+@app.delete("/api/wishes/{wish_id}", status_code=204)
+def withdraw_wish(wish_id: int, user: AsListener):
+    wishes.withdraw(user.id, wish_id)
+
+
+@app.get("/api/wishes")
+def pending_wishes(_: AsAdmin):
+    return wishes.pending()
+
+
+@app.get("/api/wishes/{wish_id}/search")
+def search_wish(wish_id: int, _: AsAdmin):
+    wish = wishes.get_open(wish_id)
+    return ingest.search_youtube(f"{wish['artist']} {wish['title']}")
+
+
+@app.post("/api/wishes/{wish_id}/accept")
+def accept_wish(wish_id: int, request: Request, user: AsAdmin, url: Annotated[Url, Body(embed=True)] = ""):
+    return {"state": wishes.accept(request.app.state.ingest, user.id, wish_id, url)}
+
+
+@app.post("/api/wishes/{wish_id}/decline", status_code=204)
+def decline_wish(wish_id: int, _: AsAdmin):
+    wishes.decline(wish_id)
+
+
+# --- Eingriffe -------------------------------------------------------------------------------
+
+
 @app.post("/api/live/skip", status_code=204)
 def skip(request: Request, _: AsAdmin):
     request.app.state.mixer.skip()
@@ -516,11 +612,28 @@ def put_settings(new: settings.Settings, _: AsAdmin):
 @app.get("/api/users")
 def users(_: AsAdmin):
     with db.connect() as con:
-        rows = con.execute("SELECT id, name, role, created_at FROM users ORDER BY name").fetchall()
+        rows = con.execute(
+            "SELECT id, name, role, created_at, pw_hash != '' AS has_password FROM users ORDER BY name"
+        ).fetchall()
+        devices = con.execute(
+            "SELECT token_hash AS id, user_id, device, last_seen FROM sessions "
+            "WHERE device IS NOT NULL AND expires_at > ? ORDER BY last_seen DESC",
+            (time.time(),),
+        ).fetchall()
+        links = con.execute(
+            "SELECT token_hash AS id, user_id, expires_at FROM invites WHERE expires_at > ? ORDER BY expires_at",
+            (time.time(),),
+        ).fetchall()
         issued = con.execute(
             "SELECT serial, user_id, label, created_at, expires_at FROM certs ORDER BY created_at"
         ).fetchall()
-    return [{**dict(r), "certs": [dict(c) for c in issued if c["user_id"] == r["id"]]} for r in rows]
+
+    def of(user, entries):
+        return [dict(e) for e in entries if e["user_id"] == user["id"]]
+
+    return [
+        {**dict(r), "certs": of(r, issued), "devices": of(r, devices), "invites": of(r, links)} for r in rows
+    ]
 
 
 Role = Literal["listener", "dj", "admin"]
@@ -538,6 +651,50 @@ def add_user(body: NewUser, _: AsAdmin):
         return {"id": auth.create_user(body.name, body.password, body.role)}
     except sqlite3.IntegrityError:
         raise HTTPException(409, f"Den Namen „{body.name}“ gibt es schon.") from None
+
+
+def new_link(user_id: int) -> dict:
+    token, expires_at = auth.create_invite(user_id)
+    return {"path": f"/einladung#{token}", "expires_at": expires_at}
+
+
+@app.post("/api/invites", status_code=201)
+def invite(name: Annotated[Name, Body(embed=True, max_length=40)], _: AsAdmin):
+    """Neue Person, die nur hören darf und sich ohne Passwort über den Link anmeldet."""
+    try:
+        return new_link(auth.create_user(name, None, "listener"))
+    except sqlite3.IntegrityError:
+        raise HTTPException(
+            409, f"„{name}“ gibt es schon. Für ein weiteres Gerät klick in der Liste auf „Neuer Geräte-Link“."
+        ) from None
+
+
+@app.post("/api/users/{user_id}/invites", status_code=201)
+def invite_device(user_id: int, _: AsAdmin):
+    with db.connect() as con:
+        if user_or_404(con, user_id)["role"] == "admin":
+            raise HTTPException(409, "Admins melden sich mit ihrem Passwort an.")
+    return new_link(user_id)
+
+
+@app.delete("/api/invites/{invite_id}", status_code=204)
+def revoke_invite(invite_id: str, _: AsAdmin):
+    with db.connect() as con:
+        con.execute("DELETE FROM invites WHERE token_hash = ?", (invite_id,))
+
+
+@app.delete("/api/devices/{device_id}", status_code=204)
+async def revoke_device(device_id: str, request: Request, _: AsAdmin):
+    def revoke():
+        with db.connect() as con:
+            row = con.execute(
+                "DELETE FROM sessions WHERE token_hash = ? AND device IS NOT NULL RETURNING user_id",
+                (device_id,),
+            ).fetchone()
+            return row and row["user_id"]
+
+    if user_id := await asyncio.to_thread(revoke):
+        request.app.state.broadcaster.kick_user(user_id)
 
 
 class UserPatch(BaseModel):

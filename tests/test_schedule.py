@@ -98,9 +98,16 @@ def test_existing_database_is_upgraded(tmp_path, monkeypatch):
         "SET NULL,\n    planned INTEGER NOT NULL DEFAULT 0  -- aus dem Sendeplan, läuft vor den Wünschen\n",
         "SET NULL\n",
     )
-    assert "round_done" not in old and "planned" not in old
+    old = old.replace(
+        """,
+    device TEXT,     -- nur bei Geräten, die per Einmal-Link freigeschaltet wurden
+    last_seen REAL
+""",
+        "\n",
+    )
+    assert not any(column in old for column in ("round_done", "planned", "device TEXT", "last_seen"))
     con = sqlite3.connect(tmp_path / "radio.db")
-    con.executescript(old + "DROP TABLE schedules;")
+    con.executescript(old + "DROP TABLE schedules; DROP TABLE wishes; DROP TABLE invites;")
     con.execute(
         "INSERT INTO tracks (kind, title, file, source, duration, cue_in, cue_out, gain_db, added_at) "
         "VALUES ('jingle', 'Alt', 'x', 'x', 1, 0, 1, 0, 0)"
@@ -113,6 +120,8 @@ def test_existing_database_is_upgraded(tmp_path, monkeypatch):
         assert con.execute("SELECT round_done FROM tracks").fetchone()[0] == 0
         assert con.execute("SELECT count(*) FROM schedules").fetchone()[0] == 0
         assert con.execute("SELECT count(*) FROM queue WHERE planned").fetchone()[0] == 0
+        assert con.execute("SELECT count(*) FROM sessions WHERE device = '' OR last_seen").fetchone()[0] == 0
+        assert con.execute("SELECT count(*) FROM wishes, invites").fetchone()[0] == 0
 
 
 def test_delay_compensation_is_a_few_seconds():

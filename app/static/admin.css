@@ -2,6 +2,7 @@ body { background: var(--desk); color: var(--ink); min-height: 100dvh; }
 h1 { font: 600 1.75rem/1.2 var(--display); }
 h2 { font: 600 1.375rem/1.2 var(--display); }
 .dim { color: var(--ink-dim); }
+main a, dialog a { color: var(--green); }
 .error { color: var(--red); }
 .error:empty { display: none; }
 
@@ -37,6 +38,19 @@ input[type=checkbox] { accent-color: var(--green); width: 1.1rem; height: 1.1rem
 
 main { max-width: 78rem; margin: 0 auto; padding: 2rem clamp(1rem, 4vw, 2.5rem) 5rem; }
 main > section > h1:not(:first-child) { margin-top: 2.5rem; }
+
+.badge { margin-left: .45rem; padding: .05rem .5rem; border-radius: 1rem; background: var(--phosphor); color: var(--glass); font-weight: 600; font-size: .875rem; }
+
+/* Liedwünsche */
+.wish-box { margin-bottom: 2.5rem; }
+.wish-box .actions { flex-basis: 100%; }
+.wish-box .what { flex-basis: 100%; }
+#find-song { width: min(38rem, calc(100vw - 2rem)); }
+#find-results { max-height: 45dvh; overflow-y: auto; margin: 0; }
+#find-results:empty { display: none; }
+.paste { display: grid; gap: .3rem; }
+.paste .row { flex-wrap: nowrap; }
+.paste input { flex: 1; }
 
 /* Cartwall */
 .live-view { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 2rem 3rem; align-items: start; }
@@ -114,10 +128,12 @@ main > section > h1:not(:first-child) { margin-top: 2.5rem; }
 .roles div { display: flex; gap: .5rem; }
 .roles dt { font-weight: 600; min-width: 3.5rem; }
 .roles dd { margin: 0; }
+#link { width: 100%; }
 .certs { flex-basis: 100%; display: grid; gap: .35rem; padding-left: 1.25rem; font-size: .9375rem; }
 .certs li { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .9rem; }
 .certs button { padding: .15rem .5rem; }
 .new-user { margin-top: 2.5rem; display: grid; gap: .85rem; }
+.new-user.first { margin: 0 0 2.5rem; }
 .new-user .row { align-items: end; }
 .new-user label, dialog label { display: grid; gap: .3rem; }
 
