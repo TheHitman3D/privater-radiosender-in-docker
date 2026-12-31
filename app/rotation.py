@@ -7,7 +7,7 @@ import time
 from collections import deque
 from dataclasses import dataclass
 
-from . import config, db, settings
+from . import config, db, schedule, settings
 
 log = logging.getLogger("radio.rotation")
 
@@ -48,7 +48,10 @@ def get_item(track_id: int) -> Item | None:
 
 
 class Rotation:
-    """Reihenfolge: gewünschte Spots, fälliger Werbeblock, fällige Ansage, Wunschtitel, Pool."""
+    """Reihenfolge: gewünschte Spots, fälliger Werbeblock, dann Musik (Wunschtitel vor Pool).
+
+    Vor der Musik läuft die für dieses Lied geplante Ansage, sonst eine fällige aus der Rotation.
+    """
 
     def __init__(self, clock=time.time):
         self.clock = clock
@@ -56,21 +59,39 @@ class Rotation:
         self.last_ads_at = clock()
         self.ad_block: deque[int] = deque()
         self.last_artist = ""
+        self.pending: deque[int] = deque()  # gehört direkt hinter die laufende Ansage
+        self.drawn: set[int] = set()  # aus dem Topf gezogen, aber noch nicht gelaufen
+        self.clockwork = schedule.Clockwork(clock())
 
     def next_item(self) -> Item | None:
         cfg = settings.load()
         with db.connect() as con:
+            while self.pending:
+                if item := self._item(con, self.pending.popleft()):
+                    return item
             queued = con.execute(
                 "SELECT q.id AS queue_id, t.* FROM queue q JOIN tracks t ON t.id = q.track_id "
-                "ORDER BY q.id LIMIT 1"
+                "ORDER BY q.planned DESC, q.id LIMIT 1"
             ).fetchone()
             if queued and queued["kind"] != "music":
                 return self._take_queued(con, queued)
-            if spot := self._due_ad(con, cfg) or self._due_jingle(con, cfg):
-                return spot
-            if queued:
-                return self._take_queued(con, queued)
-            return self._from_pool(con)
+            if ad := self._due_ad(con, cfg):
+                return ad
+            song = self._take_queued(con, queued) if queued else self._from_pool(con)
+            planned = schedule.spots_before(con, song.track_id) if song else []
+            if planned:
+                self.pending.extend([*planned[1:], song.track_id])
+                return self._item(con, planned[0])
+            if jingle := self._due_jingle(con, cfg):
+                if song:
+                    self.pending.append(song.track_id)
+                return jingle
+            return song
+
+    @staticmethod
+    def _item(con, track_id: int) -> Item | None:
+        row = con.execute("SELECT * FROM tracks WHERE id = ?", (track_id,)).fetchone()
+        return _item(row) if row else None
 
     def _take_queued(self, con, row) -> Item:
         con.execute("DELETE FROM queue WHERE id = ?", (row["queue_id"],))
@@ -79,28 +100,41 @@ class Rotation:
     def _due_ad(self, con, cfg) -> Item | None:
         due = cfg.ads_every_minutes and self.clock() - self.last_ads_at >= cfg.ads_every_minutes * 60
         if not self.ad_block and due:
-            rows = con.execute(
-                "SELECT id FROM tracks WHERE kind = 'ad' AND enabled "
-                "ORDER BY last_played IS NOT NULL, last_played, random() LIMIT ?",
-                (cfg.ads_per_block,),
-            ).fetchall()
-            self.ad_block.extend(r["id"] for r in rows)
+            self.ad_block.extend(self._draw(con, "ad", cfg.ads_per_block))
             self.last_ads_at = self.clock()
         while self.ad_block:
-            row = con.execute("SELECT * FROM tracks WHERE id = ?", (self.ad_block.popleft(),)).fetchone()
-            if row:
-                return _item(row)
+            if item := self._item(con, self.ad_block.popleft()):
+                return item
         return None
 
     def _due_jingle(self, con, cfg) -> Item | None:
         if not cfg.jingle_every_songs or self.songs_since_jingle < cfg.jingle_every_songs:
             return None
         self.songs_since_jingle = 0
-        row = con.execute(
-            "SELECT * FROM tracks WHERE kind = 'jingle' AND enabled "
-            "ORDER BY last_played IS NOT NULL, last_played, random() LIMIT 1"
-        ).fetchone()
-        return _item(row) if row else None
+        drawn = self._draw(con, "jingle", 1)
+        return self._item(con, drawn[0]) if drawn else None
+
+    def _draw(self, con, kind: str, count: int) -> list[int]:
+        """Zieht Spots wie Lose aus einem Topf: zufällig, und jeder kommt einmal dran, bevor sich einer
+        wiederholt. Auch von Hand oder nach Plan gespielte Spots gelten als gezogen (siehe started).
+        """
+        rows = con.execute(
+            "SELECT id, round_done, last_played FROM tracks WHERE kind = ? AND enabled", (kind,)
+        ).fetchall()
+        random.shuffle(rows)
+        drawn = [r["id"] for r in rows if not r["round_done"]][:count]
+        if len(drawn) < count:
+            # Topf leer: neue Runde. Der zuletzt gespielte kommt nach hinten, sonst liefe er doppelt.
+            con.execute("UPDATE tracks SET round_done = 0 WHERE kind = ?", (kind,))
+            latest = max((r["last_played"] or 0 for r in rows), default=0)
+            rows.sort(key=lambda r: bool(latest) and r["last_played"] == latest)
+            fresh = [r["id"] for r in rows if r["id"] not in drawn][: count - len(drawn)]
+            drawn += fresh
+        else:
+            fresh = drawn
+        con.executemany("UPDATE tracks SET round_done = 1 WHERE id = ?", [(i,) for i in fresh])
+        self.drawn.update(drawn)
+        return drawn
 
     def _from_pool(self, con) -> Item | None:
         """Zufall aus der Hälfte, die am längsten nicht lief: abwechslungsreich, ohne schnelle Wiederholung."""
@@ -120,13 +154,28 @@ class Rotation:
         if item.kind == "music":
             self.songs_since_jingle += 1
             self.last_artist = item.artist
+        elif item.kind == "jingle":
+            self.songs_since_jingle = 0  # der Abstand zählt ab der letzten Ansage, egal wie sie kam
+        extra = item.track_id not in self.drawn  # von Hand oder nach Plan: zählt als Los dieser Runde
+        self.drawn.discard(item.track_id)
         with db.connect() as con:
             con.execute(
-                "UPDATE tracks SET last_played = ?, play_count = play_count + 1 WHERE id = ?",
-                (now, item.track_id),
+                "UPDATE tracks SET last_played = ?, play_count = play_count + 1, "
+                "round_done = round_done OR ? WHERE id = ?",
+                (now, extra, item.track_id),
             )
             con.execute(
                 "INSERT INTO plays (kind, title, artist, started_at) VALUES (?, ?, ?, ?)",
                 (item.kind, item.title, item.artist, now),
             )
             con.execute("DELETE FROM plays WHERE id <= (SELECT max(id) FROM plays) - 2000")
+
+    def put_next(self, track_id: int) -> None:
+        """Eine geplante Ansage läuft nach dem aktuellen Titel, also vor allen Wünschen."""
+        with db.connect() as con:
+            con.execute("INSERT INTO queue (track_id, planned) VALUES (?, 1)", (track_id,))
+
+    def scheduled(self, until: float) -> list[tuple[Item, str]]:
+        """Nach Plan bis zum Zeitpunkt `until` fällige Ansagen mit ihrer Abspielart."""
+        due = [(get_item(track_id), mode) for track_id, mode in self.clockwork.due(until)]
+        return [(item, mode) for item, mode in due if item]

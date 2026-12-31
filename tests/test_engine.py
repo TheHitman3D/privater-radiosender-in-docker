@@ -1,8 +1,10 @@
+import datetime as dt
+
 import numpy as np
 import pytest
 
 from app import db
-from app.engine import BLOCK, RATE, Mixer, soft_limit
+from app.engine import BLOCK, LISTENER_DELAY, RATE, Mixer, soft_limit
 from app.rotation import Rotation, get_item
 
 
@@ -104,6 +106,68 @@ def test_play_now_and_skip(radio, add_track):
     out = radio.run(2)[-RATE // 2 :]
     assert tone_level(out, 400) == pytest.approx(0.5, abs=0.03)
     assert tone_level(out, 1000) < 0.01
+
+
+def scheduled(track, mode, radio, seconds):
+    """Plant eine Ansage so, dass sie bei den Hörern in `seconds` Sekunden ankommen soll."""
+    at = dt.datetime.fromtimestamp(radio.clock.t + seconds)
+    radio.clock.t += -(at.second + at.microsecond / 1e6) % 60  # Pläne gelten auf die Minute genau
+    at = dt.datetime.fromtimestamp(radio.clock.t + seconds)
+    radio.rotation.clockwork.checked_until = radio.clock.t
+    with db.connect() as con:
+        con.execute(
+            "INSERT INTO schedules (track_id, rule, time, days, mode) VALUES (?, 'time', ?, '0123456', ?)",
+            (track, at.strftime("%H:%M"), mode),
+        )
+
+
+def test_scheduled_overlay_reaches_listeners_on_time(radio, add_track):
+    queue(add_track(real=True, seconds=60, freq=400))
+    spot = add_track("jingle", real=True, seconds=2, freq=1000, enabled=0)
+    radio.run(1)
+    scheduled(spot, "over", radio, seconds=10)
+    out = radio.run(12)
+    start = next(i for i in range(120) if tone_level(out[i * BLOCK : (i + 1) * BLOCK], 1000) > 0.3) / 10
+    assert start + LISTENER_DELAY == pytest.approx(10, abs=1.2)
+    with db.connect() as con:
+        assert con.execute("SELECT play_count FROM tracks WHERE id = ?", (spot,)).fetchone()[0] == 1
+
+
+def test_scheduled_spots_at_the_same_time_do_not_talk_over_each_other(radio, add_track):
+    queue(add_track(real=True, seconds=60, freq=400))
+    spots = [add_track("jingle", real=True, seconds=2, freq=f, enabled=0) for f in (1000, 1500, 2000)]
+    radio.run(1)
+    for spot, mode in zip(spots, ("now", "over", "now"), strict=True):
+        scheduled(spot, mode, radio, seconds=10)
+    out = radio.run(20)
+    blocks = [out[i * BLOCK : (i + 1) * BLOCK] for i in range(200)]
+    heard = [[f for f in (1000, 1500, 2000) if tone_level(b, f) > 0.2] for b in blocks]
+    assert max(len(h) for h in heard) == 1
+    assert {f for h in heard for f in h} == {1000, 1500, 2000}
+
+
+def test_scheduled_spots_run_after_the_song_and_before_wishes(radio, add_track):
+    queue(add_track(real=True, seconds=12, freq=400), add_track(real=True, seconds=20, freq=1000))
+    spots = [add_track("jingle", real=True, seconds=2, freq=f, enabled=0) for f in (1500, 2000)]
+    radio.run(1)
+    for spot in spots:
+        scheduled(spot, "next", radio, seconds=10)
+    out = radio.run(20)
+    seconds = [out[i * RATE : (i + 1) * RATE] for i in range(20)]
+    heard = [max((400, 1000, 1500, 2000), key=lambda f: tone_level(s, f)) for s in seconds]
+    assert [f for i, f in enumerate(heard) if i == 0 or f != heard[i - 1]] == [400, 1500, 2000, 1000]
+
+
+def test_spot_waits_for_overlay_at_end_of_song(radio, add_track):
+    ad = add_track("ad", real=True, seconds=2, freq=1500)
+    queue(add_track(real=True, seconds=6, freq=400), ad)
+    over = add_track("jingle", real=True, seconds=4, freq=1000)
+    radio.run(3)
+    radio.play_over(get_item(over))
+    out = radio.run(9)
+    blocks = [out[i * BLOCK : (i + 1) * BLOCK] for i in range(90)]
+    assert not any(tone_level(b, 1000) > 0.2 and tone_level(b, 1500) > 0.2 for b in blocks)
+    assert any(tone_level(b, 1500) > 0.4 for b in blocks)
 
 
 def test_missing_file_does_not_stop_the_show(radio, add_track):

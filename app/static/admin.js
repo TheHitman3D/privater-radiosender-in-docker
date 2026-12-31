@@ -145,7 +145,7 @@ function renderQueue() {
     h("li", {},
       h("div", { className: "what" },
         h("p", {}, fullTitle(q)),
-        h("p", {}, [KIND[q.kind], clock(q.length), q.added_by_name && `von ${q.added_by_name}`].filter(Boolean).join(", "))),
+        h("p", {}, [KIND[q.kind], clock(q.length), q.planned ? "nach Plan" : q.added_by_name && `von ${q.added_by_name}`].filter(Boolean).join(", "))),
       (isAdmin || q.added_by === me.id) &&
         h("button", {
           onclick: () => run(() => api("DELETE", `/api/queue/${q.id}`)).then(refreshLive),
@@ -213,6 +213,7 @@ async function loadTracks() {
   tracks = (await run(() => api("GET", "/api/tracks"))) ?? tracks;
   renderTracks();
   if (isAdmin) {
+    loadPlans();
     renderCarts();
     for (const kind of ["jingle", "ad"]) {
       const items = tracks.filter((t) => t.kind === kind);
@@ -250,7 +251,7 @@ function trackRow(t) {
   return h("li", {},
     h("div", { className: t.enabled ? "what" : "what off" },
       h("p", {}, fullTitle(t)),
-      h("p", {}, [ago(t.last_played), t.added_by_name && `von ${t.added_by_name}`].filter(Boolean).join(", "))),
+      h("p", {}, [ago(t.last_played), t.kind !== "music" && t.play_count > 0 && `insgesamt ${t.play_count}-mal`, t.added_by_name && `von ${t.added_by_name}`].filter(Boolean).join(", "))),
     h("span", { className: "time" }, clock(t.length)),
     mine && h("label", { className: "rotation" },
       h("input", { type: "checkbox", checked: Boolean(t.enabled), onchange: (e) => patch({ enabled: e.target.checked }) }),
@@ -258,6 +259,7 @@ function trackRow(t) {
     h("div", { className: "actions" },
       h("button", { onclick: (e) => togglePreview(t, e.currentTarget), "data-preview": t.id }, "Vorhören"),
       h("button", { onclick: () => run(() => api("POST", `/api/queue/${t.id}`), `„${t.title}“ eingereiht`).then(refreshLive) }, "Einreihen"),
+      t.kind !== "music" && h("button", { onclick: () => editPlan({ track_id: t.id }) }, "Planen"),
       mine && h("button", {
         onclick: async () => {
           const values = await dialog("#edit-track", { title: t.title, artist: t.artist });
@@ -267,6 +269,123 @@ function trackRow(t) {
       mine && dangerButton("Löschen", "Wirklich löschen?", () =>
         run(() => api("DELETE", `/api/tracks/${t.id}`), `„${t.title}“ gelöscht`).then(loadTracks))));
 }
+
+// --- Sendeplan -------------------------------------------------------------------------------
+
+const DAYS = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"];
+const PLAN_MODES = { over: "über die Musik", now: "sofort", next: "nach dem laufenden Titel" };
+const PLAN_HINTS = {
+  over: MODES.over,
+  now: MODES.now,
+  next: "Je nach Länge des laufenden Titels kommt der Spot ein paar Minuten später.",
+};
+const planBox = $("#edit-plan");
+const planForm = planBox.querySelector("form");
+let planEntry = {};
+
+planForm.querySelector(".days").append(...DAYS.map((day, i) =>
+  h("label", {}, h("input", { type: "checkbox", name: "days", value: i }), h("span", {}, day))));
+
+function dayNames(days) {
+  const key = days.join("");
+  if (key === "0123456") return "Täglich";
+  if (key === "01234") return "Mo bis Fr";
+  return days.map((d) => DAYS[d]).join(", ");
+}
+
+/** Die Zeiten kommen in der Uhr des Servers und werden so angezeigt, wie sie sind. */
+const day = (iso) => new Date(`${iso.slice(0, 10)}T12:00`).toLocaleDateString("de", { weekday: "short", day: "numeric", month: "long", year: "numeric" });
+
+async function loadPlans() {
+  const plan = await api("GET", "/api/schedules").catch(() => null);
+  if (!plan) return;
+  const drift = Math.abs(new Date(plan.server_time) - Date.now()) / 60000;
+  $("#plan-clock").textContent = drift > 3
+    ? `Die Uhr des Servers zeigt ${plan.server_time.slice(11)} Uhr. Nach ihr richtet sich der Plan. Die Zeitzone steht in der Datei .env unter TZ.`
+    : "";
+  const rows = plan.entries.map((p) => {
+    const before = p.rule === "before";
+    const what = before
+      ? `Immer vor „${fullTitle({ title: p.before_title, artist: p.before_artist })}“`
+      : `${p.date ? day(p.date) : dayNames(p.days)} um ${p.time} Uhr, ${PLAN_MODES[p.mode]}`;
+    const next = before ? "" : !p.next_run ? ", vorbei" : p.date ? "" : `, nächstes Mal ${day(p.next_run)}`;
+    return h("li", {},
+      h("div", { className: before || p.next_run ? "what" : "what off" }, h("p", {}, p.title), h("p", {}, what + next)),
+      h("div", { className: "actions" },
+        h("button", { onclick: () => editPlan(p) }, "Bearbeiten"),
+        dangerButton("Löschen", "Wirklich löschen?", () =>
+          run(() => api("DELETE", `/api/schedules/${p.id}`), "Termin gelöscht").then(loadPlans))));
+  });
+  $("#plan-list").replaceChildren(...(rows.length ? rows : [h("li", { className: "dim" }, "Noch nichts geplant.")]));
+}
+
+function showPlanFields() {
+  const { when, mode: how, time, date } = planForm.elements;
+  for (const el of planForm.querySelectorAll("[data-when]")) el.hidden = !el.dataset.when.split(" ").includes(when.value);
+  time.required = when.value !== "before";
+  date.required = when.value === "date";
+  $("#plan-mode-hint").textContent = PLAN_HINTS[how.value];
+}
+planForm.addEventListener("change", showPlanFields);
+
+function listPlanSongs() {
+  const words = $("#plan-search").value.toLowerCase().split(/\s+/).filter(Boolean);
+  const select = planForm.elements.before_id;
+  const chosen = select.value || String(planEntry.before_id ?? "");
+  const found = tracks
+    .filter((t) => t.kind === "music" && words.every((w) => fullTitle(t).toLowerCase().includes(w)))
+    .sort((a, b) => fullTitle(a).localeCompare(fullTitle(b), "de"));
+  select.replaceChildren(...found.map((t) => h("option", { value: t.id }, fullTitle(t))));
+  select.value = chosen;
+  if (found.length === 1) select.value = found[0].id;
+}
+$("#plan-search").addEventListener("input", listPlanSongs);
+
+function editPlan(entry) {
+  const spots = (kind) => tracks.filter((t) => t.kind === kind).sort((a, b) => a.title.localeCompare(b.title, "de"));
+  const groups = [["Ansagen", spots("jingle")], ["Werbung", spots("ad")]].filter(([, items]) => items.length);
+  if (!groups.length) {
+    toast("Lade zuerst eine Ansage oder Werbung hoch.", true);
+    return;
+  }
+  planEntry = entry;
+  planForm.reset();
+  planForm.querySelector(".error").textContent = "";
+  $("#plan-title").textContent = entry.id ? "Termin bearbeiten" : "Termin anlegen";
+  const { track_id, when, days, date, time, mode: how, before_id } = planForm.elements;
+  track_id.replaceChildren(...groups.map(([label, items]) =>
+    h("optgroup", { label }, items.map((t) => h("option", { value: t.id }, t.title)))));
+  if (entry.track_id) track_id.value = entry.track_id;
+  when.value = entry.rule === "before" ? "before" : entry.date ? "date" : "days";
+  for (const box of days) box.checked = !entry.days?.length || entry.days.includes(Number(box.value));
+  date.value = entry.date ?? "";
+  time.value = entry.time ?? "";
+  how.value = entry.mode ?? "over";
+  before_id.replaceChildren();
+  listPlanSongs();
+  showPlanFields();
+  planBox.showModal();
+}
+$("#add-plan").addEventListener("click", () => editPlan({}));
+$("#plan-cancel").addEventListener("click", () => planBox.close());
+
+planForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const { track_id, when, days, date, time, mode: how, before_id } = planForm.elements;
+  const body = { track_id: Number(track_id.value), rule: when.value === "before" ? "before" : "time" };
+  if (when.value === "before") body.before_id = Number(before_id.value) || null;
+  else Object.assign(body, { time: time.value, mode: how.value });
+  if (when.value === "days") body.days = [...days].filter((box) => box.checked).map((box) => Number(box.value));
+  if (when.value === "date") body.date = date.value;
+  try {
+    await api(planEntry.id ? "PUT" : "POST", `/api/schedules${planEntry.id ? `/${planEntry.id}` : ""}`, body);
+    planBox.close();
+    toast("Termin gespeichert");
+    loadPlans();
+  } catch (error) {
+    planForm.querySelector(".error").textContent = error.message;
+  }
+});
 
 const player = $("#preview");
 function togglePreview(track, button) {

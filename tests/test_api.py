@@ -46,7 +46,7 @@ def test_everything_needs_a_login(server):
         if route.path in public:
             continue
         path = route.path.replace("{mode}", "now")
-        for name in ("track_id", "queue_id", "user_id", "serial"):
+        for name in ("track_id", "queue_id", "user_id", "serial", "plan_id"):
             path = path.replace(f"{{{name}}}", "1")
         for method in route.methods:
             r = server.request(method, path, follow_redirects=False)
@@ -199,3 +199,30 @@ def test_client_certificates(login, server, monkeypatch):
     with db.connect() as con:
         con.execute("INSERT INTO certs VALUES ('77', ?, 'x', 0, 0)", (dj_id,))
     assert server.get("/api/me", headers={"x-client-cert-serial": "77"}).status_code == 401
+
+
+def test_schedule_api(login, add_track):
+    admin, dj = login("admin"), login("dj")
+    song, spot = add_track(title="Lied", artist="Band"), add_track("jingle", title="Mitternacht")
+    good = {"track_id": spot, "rule": "time", "time": "23:59", "days": [6, 0], "mode": "over"}
+    assert dj.post("/api/schedules", json=good).status_code == 403
+    plan = admin.post("/api/schedules", json=good).json()["id"]
+    before = admin.post("/api/schedules", json={"track_id": spot, "rule": "before", "before_id": song})
+    assert before.status_code == 201
+    entries = admin.get("/api/schedules").json()["entries"]
+    assert (entries[0]["days"], entries[0]["next_run"][11:]) == ([0, 6], "23:59")
+    assert (entries[1]["before_title"], entries[1]["next_run"]) == ("Lied", None)
+
+    once = {"track_id": spot, "rule": "time", "time": "00:00", "date": "2099-01-01", "mode": "now"}
+    assert admin.put(f"/api/schedules/{plan}", json=once).status_code == 204
+    assert admin.get("/api/schedules").json()["entries"][0]["next_run"] == "2099-01-01T00:00"
+    assert admin.put("/api/schedules/999", json=once).status_code == 404
+
+    for change in [{"time": "24:00"}, {"time": None}, {"date": "2020-01-01"}, {"date": None}, {"track_id": song},
+                   {"mode": "laut"}, {"rule": "before"}, {"rule": "before", "before_id": spot}]:  # fmt: skip
+        assert admin.post("/api/schedules", json={**once, **change}).status_code == 422, change
+
+    assert admin.delete(f"/api/tracks/{song}").status_code == 204
+    assert len(admin.get("/api/schedules").json()["entries"]) == 1
+    assert admin.delete(f"/api/schedules/{plan}").status_code == 204
+    assert admin.get("/api/schedules").json()["entries"] == []

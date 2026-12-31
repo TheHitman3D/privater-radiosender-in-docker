@@ -41,12 +41,25 @@ CREATE TABLE IF NOT EXISTS tracks (
     added_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
     added_at REAL NOT NULL,
     last_played REAL,
-    play_count INTEGER NOT NULL DEFAULT 0
+    play_count INTEGER NOT NULL DEFAULT 0,
+    round_done INTEGER NOT NULL DEFAULT 0  -- in der laufenden Runde schon gespielt, siehe rotation.py
 );
 CREATE TABLE IF NOT EXISTS queue (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     track_id INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
-    added_by INTEGER REFERENCES users(id) ON DELETE SET NULL
+    added_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    planned INTEGER NOT NULL DEFAULT 0  -- aus dem Sendeplan, läuft vor den Wünschen
+);
+-- Fester Plan für Ansagen und Werbung: zu einer Uhrzeit oder immer vor einem bestimmten Lied.
+CREATE TABLE IF NOT EXISTS schedules (
+    id INTEGER PRIMARY KEY,
+    track_id INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+    rule TEXT NOT NULL CHECK (rule IN ('time', 'before')),
+    time TEXT,      -- HH:MM, Uhr des Servers
+    days TEXT,      -- Wochentage wie „0126“ (0 = Montag)
+    date TEXT,      -- JJJJ-MM-TT statt der Wochentage, wenn es nur einmal laufen soll
+    mode TEXT CHECK (mode IN ('over', 'now', 'next')),
+    before_id INTEGER REFERENCES tracks(id) ON DELETE CASCADE
 );
 CREATE TABLE IF NOT EXISTS plays (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -81,3 +94,7 @@ def init() -> None:
     with connect() as con:
         con.execute("PRAGMA journal_mode = WAL")
         con.executescript(SCHEMA)
+        # Spalten, die älteren Datenbanken noch fehlen
+        for table, column in (("tracks", "round_done"), ("queue", "planned")):
+            if column not in {r["name"] for r in con.execute(f"PRAGMA table_info({table})")}:
+                con.execute(f"ALTER TABLE {table} ADD COLUMN {column} INTEGER NOT NULL DEFAULT 0")

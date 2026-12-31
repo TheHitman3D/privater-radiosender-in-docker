@@ -89,6 +89,20 @@ main > section > h1:not(:first-child) { margin-top: 2.5rem; }
 .jobs progress { width: 9rem; accent-color: var(--green); }
 .jobs .ok { color: var(--green); }
 
+/* Sendeplan */
+#edit-plan { width: min(32rem, calc(100vw - 2rem)); }
+#edit-plan .segmented { width: fit-content; }
+#edit-plan .segmented span { padding-inline: clamp(.45rem, 2.4vw, .8rem); white-space: nowrap; }
+#edit-plan select[size] { width: 100%; padding: .25rem; }
+#edit-plan option { padding: .2rem .35rem; }
+.days { border: 0; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: .4rem; }
+.days legend { padding: 0 0 .3rem; }
+.days label { cursor: pointer; position: relative; }
+.days input { position: absolute; opacity: 0; }
+.days span { display: block; min-width: 2.75rem; text-align: center; padding: .4rem 0; border: 1px solid #8b988f; border-radius: 4px; }
+.days input:checked + span { background: var(--ink); border-color: var(--ink); color: var(--panel); }
+.days input:focus-visible + span { outline: 3px solid var(--green); outline-offset: 2px; }
+
 /* Formulare */
 .settings { display: grid; gap: 2rem; max-width: 40rem; justify-items: start; }
 .settings fieldset { width: 100%; border: 0; border-top: 1px solid var(--line); padding: 0; margin: 0; display: grid; gap: .85rem; }

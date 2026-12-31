@@ -22,7 +22,8 @@ Sobald der erste Titel hochgeladen ist, geht der Sender los.
 |---|---|
 | **Musikpool** | MP3, M4A/AAC, FLAC, WAV, OGG, Opus, WMA, AIFF, WebM/MP4 hochladen oder einen YouTube-Link übernehmen. Gespielt wird zufällig aus der Hälfte, die am längsten nicht lief. |
 | **Grenzen** | Höchstlänge für Musik (Standard 10 Minuten) und für Spots (2 Minuten), dazu eine maximale Dateigröße. Gemessen wird die echte Länge, nicht die Angabe im Dateikopf. |
-| **Ansagen und Werbung** | Automatisch (Ansage alle *n* Titel, Werbeblock alle *n* Minuten) oder per Knopfdruck: über die Musik gelegt, sofort oder nach dem laufenden Titel. Ohne Haken bei „in Rotation“ läuft ein Spot nur auf Knopfdruck. |
+| **Ansagen und Werbung** | Automatisch (Ansage alle *n* Titel, Werbeblock alle *n* Minuten) oder per Knopfdruck: über die Musik gelegt, sofort oder nach dem laufenden Titel. Aus der Rotation wird gezogen wie aus einem Lostopf: zufällig, aber jeder Spot kommt einmal dran, bevor sich einer wiederholt. Ohne Haken bei „in Rotation“ läuft ein Spot nur auf Knopfdruck oder nach Plan. |
+| **Sendeplan** | Spots zu festen Uhrzeiten (an Wochentagen oder einmalig) oder immer direkt vor einem bestimmten Lied. Es gilt die Uhr des Servers, die Zeitzone steht in der `.env` unter `TZ`. Termine, während der Sender aus war, werden nicht nachgeholt. |
 | **Klang** | Alle Titel werden auf gleiche Lautheit gebracht (−16 LUFS), Stille am Anfang und Ende entfällt, Musik wird überblendet. |
 | **Rollen** | *Hören*: nur Radio. *DJ*: zusätzlich Musik beisteuern und wünschen. *Admin*: alles. |
 | **Andere Geräte** | Jedes Konto hat eine eigene Stream-Adresse für VLC, Sonos oder Internetradios (auf der Hörerseite unten). Ein neues Passwort macht sie ungültig. |
@@ -143,6 +144,7 @@ python -m venv .venv && .venv/bin/pip install -r requirements-dev.txt   # ffmpeg
 |---|---|
 | `app/engine.py` | Mischer, MP3-Kodierer und Verteilung an die Hörer |
 | `app/rotation.py` | entscheidet, was als Nächstes läuft |
+| `app/schedule.py` | Sendeplan: Uhrzeiten und „vor einem Lied“ |
 | `app/ingest.py` | Uploads und YouTube prüfen und einmessen |
 | `app/main.py` | Seiten und API |
 | `app/auth.py`, `app/certs.py` | Konten, Sitzungen, Zertifikate |

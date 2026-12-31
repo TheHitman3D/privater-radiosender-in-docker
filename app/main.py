@@ -2,6 +2,7 @@
 
 import asyncio
 import base64
+import datetime as dt
 import logging
 import re
 import sqlite3
@@ -17,9 +18,9 @@ from fastapi.responses import FileResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-from . import auth, certs, config, db, ingest, settings
+from . import auth, certs, config, db, ingest, schedule, settings
 from .auth import User
-from .engine import BURST_SECONDS, LEAD, Broadcaster, Engine, Mixer
+from .engine import LEAD, LISTENER_DELAY, Broadcaster, Engine, Mixer
 from .media import EXTENSIONS
 from .rotation import Rotation, get_item
 
@@ -228,14 +229,13 @@ def on_air_json(request: Request, delay: float) -> dict:
 
 @app.get("/api/now")
 def now(request: Request, _: AsListener):
-    delay = LEAD + BURST_SECONDS  # so weit hängen Hörer hinter dem Mischer
     with db.connect() as con:
         recent = con.execute(
             "SELECT title, artist, started_at FROM plays WHERE kind = 'music' AND started_at <= ? "
             "ORDER BY id DESC LIMIT 11",
-            (time.time() - delay,),
+            (time.time() - LISTENER_DELAY,),
         ).fetchall()
-    return {**station(), **on_air_json(request, delay), "recent": [dict(r) for r in recent]}
+    return {**station(), **on_air_json(request, LISTENER_DELAY), "recent": [dict(r) for r in recent]}
 
 
 # --- Musikpool -------------------------------------------------------------------------------
@@ -358,10 +358,10 @@ def clear_jobs(request: Request, user: AsDj):
 def live(request: Request, user: AsDj):
     with db.connect() as con:
         queue = con.execute(
-            "SELECT q.id, q.added_by, t.id AS track_id, t.kind, t.title, t.artist, "
+            "SELECT q.id, q.added_by, q.planned, t.id AS track_id, t.kind, t.title, t.artist, "
             "t.cue_out - t.cue_in AS length, u.name AS added_by_name "
             "FROM queue q JOIN tracks t ON t.id = q.track_id LEFT JOIN users u ON u.id = q.added_by "
-            "ORDER BY q.id"
+            "ORDER BY q.planned DESC, q.id"
         ).fetchall()
     listeners = list(request.app.state.broadcaster.listeners)
     return {
@@ -410,6 +410,93 @@ def play(mode: Literal["now", "over"], track_id: int, request: Request, _: AsAdm
         raise HTTPException(422, "Nur Spots und Ansagen lassen sich über die Musik legen.")
     else:
         mixer.play_over(item)
+
+
+# --- Sendeplan -------------------------------------------------------------------------------
+
+
+class Plan(BaseModel):
+    """Entweder zu einer Uhrzeit (an Wochentagen oder an einem Datum) oder immer vor einem Lied."""
+
+    model_config = ConfigDict(extra="forbid")
+    track_id: int
+    rule: Literal["time", "before"]
+    time: Annotated[str, Field(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")] | None = None
+    days: list[Annotated[int, Field(ge=0, le=6)]] | None = None
+    date: dt.date | None = None
+    mode: Literal["over", "now", "next"] = "over"
+    before_id: int | None = None
+
+    def row(self) -> dict:
+        """Prüft den Plan und liefert die Spalten für die Datenbank."""
+        kinds = {i: item.kind for i in (self.track_id, self.before_id) if i and (item := get_item(i))}
+        if kinds.get(self.track_id, "music") == "music":
+            raise HTTPException(422, "Bitte eine Ansage oder Werbung auswählen.")
+        row = dict.fromkeys(("time", "days", "date", "mode", "before_id"))
+        row |= {"track_id": self.track_id, "rule": self.rule}
+        if self.rule == "before":
+            if kinds.get(self.before_id) != "music":
+                raise HTTPException(422, "Bitte das Lied auswählen, vor dem die Ansage laufen soll.")
+            return row | {"before_id": self.before_id}
+        if not self.time:
+            raise HTTPException(422, "Bitte eine Uhrzeit angeben.")
+        row |= {"time": self.time, "mode": self.mode}
+        if self.date:
+            row["date"] = self.date.isoformat()
+            if not schedule.next_run(row, time.time()):
+                raise HTTPException(422, "Dieser Zeitpunkt ist schon vorbei.")
+        elif self.days:
+            row["days"] = "".join(str(d) for d in sorted(set(self.days)))
+        else:
+            raise HTTPException(422, "Bitte mindestens einen Wochentag oder ein Datum auswählen.")
+        return row
+
+
+@app.get("/api/schedules")
+def schedules(_: AsAdmin):
+    now = time.time()
+    with db.connect() as con:
+        rows = con.execute(
+            "SELECT s.*, t.title, b.title AS before_title, b.artist AS before_artist FROM schedules s "
+            "JOIN tracks t ON t.id = s.track_id LEFT JOIN tracks b ON b.id = s.before_id "
+            "ORDER BY s.rule DESC, s.time, s.id"
+        ).fetchall()
+    entries = []
+    for r in rows:
+        upcoming = schedule.next_run(r, now) if r["rule"] == "time" else None
+        # Als fertiger Text, denn es gilt die Zeitzone des Servers und nicht die des Browsers.
+        local = upcoming and dt.datetime.fromtimestamp(upcoming).isoformat(timespec="minutes")
+        entries.append({**dict(r), "days": [int(d) for d in r["days"] or ""], "next_run": local})
+    return {"server_time": dt.datetime.fromtimestamp(now).isoformat(timespec="minutes"), "entries": entries}
+
+
+@app.post("/api/schedules", status_code=201)
+def add_schedule(body: Plan, _: AsAdmin):
+    with db.connect() as con:
+        cur = con.execute(
+            "INSERT INTO schedules (track_id, rule, time, days, date, mode, before_id) "
+            "VALUES (:track_id, :rule, :time, :days, :date, :mode, :before_id)",
+            body.row(),
+        )
+    return {"id": cur.lastrowid}
+
+
+@app.put("/api/schedules/{plan_id}", status_code=204)
+def edit_schedule(plan_id: int, body: Plan, _: AsAdmin):
+    with db.connect() as con:
+        cur = con.execute(
+            "UPDATE schedules SET track_id = :track_id, rule = :rule, time = :time, days = :days, "
+            "date = :date, mode = :mode, before_id = :before_id WHERE id = :id",
+            {**body.row(), "id": plan_id},
+        )
+    if not cur.rowcount:
+        raise HTTPException(404, "Diesen Eintrag gibt es nicht mehr.")
+
+
+@app.delete("/api/schedules/{plan_id}", status_code=204)
+def delete_schedule(plan_id: int, _: AsAdmin):
+    with db.connect() as con:
+        con.execute("DELETE FROM schedules WHERE id = ?", (plan_id,))
 
 
 # --- Einstellungen und Zugänge -----------------------------------------------------------------

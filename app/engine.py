@@ -34,6 +34,7 @@ DUCK_LEVEL = 0.22  # Musiklautstärke, während eine Ansage darüberliegt
 DUCK_SECONDS = 0.5
 CUT_SECONDS = 0.8  # Ausblenden bei „Sofort“ und Überspringen
 BURST_SECONDS = 4  # Startvorrat für neue Hörer
+LISTENER_DELAY = LEAD + BURST_SECONDS  # so weit hängen Hörer hinter dem Mischer
 READ_TIMEOUT = 5.0
 
 
@@ -146,6 +147,7 @@ class Mixer:
         self.duck = 1.0
         self.commands: queue.SimpleQueue = queue.SimpleQueue()
         self.retry_at = 0.0
+        self.next_schedule_check = 0.0
         self.current_started = 0.0
         self.history: deque[OnAir] = deque([OnAir(clock())], maxlen=50)
 
@@ -203,8 +205,11 @@ class Mixer:
         self.current = deck
         self.current_started = self.clock()
         self._announce()
+        self._log_start(deck.item)
+
+    def _log_start(self, item: Item) -> None:
         try:
-            self.rotation.started(deck.item)
+            self.rotation.started(item)
         except Exception:
             log.exception("Titelstart konnte nicht gespeichert werden")
 
@@ -215,9 +220,7 @@ class Mixer:
             except queue.Empty:
                 return
             if name == "over":
-                self.overlays.append(Deck(item))
-                if len(self.overlays) == 1:
-                    self._announce()
+                self._lay_over(item)
             elif name == "now":
                 self._go_live(Deck(item), CUT_SECONDS)
             elif name == "skip" and self.current:
@@ -226,12 +229,47 @@ class Mixer:
                 if deck:
                     self._go_live(deck, CUT_SECONDS)
 
+    def _lay_over(self, item: Item) -> None:
+        self.overlays.append(Deck(item))
+        if len(self.overlays) == 1:
+            self._announce()
+
+    def _run_schedule(self) -> None:
+        """Startet geplante Ansagen, und zwar so viel früher, dass sie bei den Hörern pünktlich ankommen."""
+        if self.clock() < self.next_schedule_check:
+            return
+        self.next_schedule_check = self.clock() + 0.5
+        try:
+            due = self.rotation.scheduled(self.clock() + LISTENER_DELAY)
+            cut = False
+            for item, mode in due:
+                # Gesprochenes läuft nie gleichzeitig: Fällt es zusammen, kommt eins nach dem anderen.
+                cur = self.current
+                speaking = cur and not cur.finished and cur.item.kind != "music"
+                if mode != "next" and self.overlays:
+                    self._lay_over(item)
+                elif mode == "now" and not cut:
+                    self._go_live(Deck(item), CUT_SECONDS)
+                    cut = True
+                elif mode == "over" and not speaking:
+                    self._lay_over(item)
+                else:
+                    self.rotation.put_next(item.track_id)
+        except Exception:
+            log.exception("Sendeplan konnte nicht ausgeführt werden")
+
+    def _speech_clash(self, deck: Deck) -> bool:
+        """Ein Spot soll nicht starten, solange noch eine Ansage über der Musik läuft."""
+        return bool(self.overlays) and deck.item.kind != "music"
+
     def _advance(self) -> None:
         cur = self.current
         if cur is None or cur.finished:
             deck = self.upnext or self._pick(fade_in=0)
             self.upnext = None
-            if deck:
+            if deck and self._speech_clash(deck):
+                self.upnext = deck
+            elif deck:
                 self._go_live(deck, 0)
             elif cur is not None:
                 self.current = None
@@ -245,12 +283,13 @@ class Mixer:
         if self.upnext:
             both_music = cur.item.kind == self.upnext.item.kind == "music"
             overlap = fade if both_music else min(fade, 1.0) if cur.item.kind == "music" else 0
-            if cur.remaining <= overlap:
+            if cur.remaining <= overlap and not self._speech_clash(self.upnext):
                 deck, self.upnext = self.upnext, None
                 self._go_live(deck, cur.remaining)
 
     def render(self, n: int = BLOCK) -> np.ndarray:
         self._handle_commands()
+        self._run_schedule()
         self._advance()
 
         decks = [*self.fading, *([self.current] if self.current else [])]
@@ -277,6 +316,8 @@ class Mixer:
             out *= target
 
         if self.overlays and self.duck == DUCK_LEVEL:
+            if self.overlays[0].pos == 0:
+                self._log_start(self.overlays[0].item)
             out += self.overlays[0].render(n)
             if self.overlays[0].finished:
                 self.overlays.popleft()
