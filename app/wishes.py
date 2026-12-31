@@ -5,7 +5,7 @@ Angenommen heißt: Das Lied kommt in die Warteschlange. Fehlt es im Pool, wird e
 
 import time
 
-from . import db
+from . import db, lineup
 from .ingest import Ingest, youtube_id
 from .names import plain, same_artist
 
@@ -100,13 +100,15 @@ def _set_state(con, wish_id: int, old: str, new: str, error: str = "") -> bool:
     ).rowcount > 0  # fmt: skip
 
 
-def _play(con, wish, track_id: int, old: str) -> None:
+def _play(con, wish, track_id: int, old: str, first: bool) -> None:
     if _set_state(con, wish["id"], old, "accepted"):
-        con.execute("INSERT INTO queue (track_id, added_by) VALUES (?, ?)", (track_id, wish["user_id"]))
+        lineup.add(con, track_id, wish["user_id"], first)
 
 
-def accept(ingest: Ingest, admin_id: int, wish_id: int, url: str = "") -> str:
-    """Liefert den neuen Zustand. Ein mitgegebener Link geht vor, sonst zählt der Pool, dann der Wunsch-Link."""
+def accept(ingest: Ingest, admin_id: int, wish_id: int, url: str = "", first: bool = False) -> str:
+    """Mit `first` läuft das Lied als Nächstes, sonst kommt es ans Ende der Warteschlange.
+
+    Liefert den neuen Zustand. Ein mitgegebener Link geht vor, sonst zählt der Pool, dann der Wunsch-Link."""
     wish = get_open(wish_id)
     chosen = youtube_id(url) if url else ""
     video = chosen or wish["video"]
@@ -114,7 +116,7 @@ def accept(ingest: Ingest, admin_id: int, wish_id: int, url: str = "") -> str:
         pool = _Pool(con)
         track = pool.by_source.get(f"yt:{chosen}") if chosen else pool.find(wish)
         if track:
-            _play(con, wish, track["id"], "open")
+            _play(con, wish, track["id"], "open", first)
             return "accepted"
         if not video:
             raise WishError("Das Lied ist nicht im Pool. Bitte einen YouTube-Treffer auswählen.")
@@ -126,7 +128,7 @@ def accept(ingest: Ingest, admin_id: int, wish_id: int, url: str = "") -> str:
             # Auch bei einem Fehler nachsehen: Das Lied kann inzwischen auf anderem Weg dazugekommen sein.
             row = con.execute("SELECT id FROM tracks WHERE source = ?", (f"yt:{video}",)).fetchone()
             if row:
-                _play(con, wish, row["id"], "loading")
+                _play(con, wish, row["id"], "loading", first)
             else:
                 _set_state(con, wish_id, "loading", "open", job.error)
 

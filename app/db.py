@@ -57,7 +57,8 @@ CREATE TABLE IF NOT EXISTS queue (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     track_id INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
     added_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
-    planned INTEGER NOT NULL DEFAULT 0  -- aus dem Sendeplan, läuft vor den Wünschen
+    planned INTEGER NOT NULL DEFAULT 0,  -- Spot nach dem laufenden Titel, vor allen Liedern
+    front INTEGER NOT NULL DEFAULT 0  -- „Als Nächstes“: je höher, desto früher
 );
 -- Fester Plan für Ansagen und Werbung: zu einer Uhrzeit oder immer vor einem bestimmten Lied.
 CREATE TABLE IF NOT EXISTS schedules (
@@ -149,6 +150,7 @@ def init() -> None:
         for table, column, kind in (
             ("tracks", "round_done", "INTEGER NOT NULL DEFAULT 0"),
             ("queue", "planned", "INTEGER NOT NULL DEFAULT 0"),
+            ("queue", "front", "INTEGER NOT NULL DEFAULT 0"),
             ("sessions", "device", "TEXT"),
             ("sessions", "last_seen", "REAL"),
         ):

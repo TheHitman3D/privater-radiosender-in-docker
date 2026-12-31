@@ -49,8 +49,7 @@ main > section > h1:not(:first-child) { margin-top: 2.5rem; }
 #find-results { max-height: 45dvh; overflow-y: auto; margin: 0; }
 #find-results:empty { display: none; }
 .paste { display: grid; gap: .3rem; }
-.paste .row { flex-wrap: nowrap; }
-.paste input { flex: 1; }
+.paste input { flex: 1 1 14rem; min-width: 0; }
 
 /* Cartwall */
 .live-view { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 2rem 3rem; align-items: start; }

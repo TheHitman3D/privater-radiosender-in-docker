@@ -1,4 +1,5 @@
 import datetime as dt
+import re
 import sqlite3
 
 import pytest
@@ -94,10 +95,7 @@ def test_existing_database_is_upgraded(tmp_path, monkeypatch):
 """,
         "play_count INTEGER NOT NULL DEFAULT 0\n",
     )
-    old = old.replace(
-        "SET NULL,\n    planned INTEGER NOT NULL DEFAULT 0  -- aus dem Sendeplan, läuft vor den Wünschen\n",
-        "SET NULL\n",
-    )
+    old = re.sub(r",\n    planned .*\n    front .*\n", "\n", old)
     old = old.replace(
         """,
     device TEXT,     -- nur bei Geräten, die per Einmal-Link freigeschaltet wurden
@@ -105,7 +103,7 @@ def test_existing_database_is_upgraded(tmp_path, monkeypatch):
 """,
         "\n",
     )
-    assert not any(column in old for column in ("round_done", "planned", "device TEXT", "last_seen"))
+    assert not any(column in old for column in ("round_done", "planned", "front", "device TEXT", "last_seen"))
     con = sqlite3.connect(tmp_path / "radio.db")
     con.executescript(old + "DROP TABLE schedules; DROP TABLE wishes; DROP TABLE invites;")
     con.execute(
@@ -119,7 +117,7 @@ def test_existing_database_is_upgraded(tmp_path, monkeypatch):
     with db.connect() as con:
         assert con.execute("SELECT round_done FROM tracks").fetchone()[0] == 0
         assert con.execute("SELECT count(*) FROM schedules").fetchone()[0] == 0
-        assert con.execute("SELECT count(*) FROM queue WHERE planned").fetchone()[0] == 0
+        assert con.execute("SELECT count(*) FROM queue WHERE planned OR front").fetchone()[0] == 0
         assert con.execute("SELECT count(*) FROM sessions WHERE device = '' OR last_seen").fetchone()[0] == 0
         assert con.execute("SELECT count(*) FROM wishes, invites").fetchone()[0] == 0
 

@@ -71,6 +71,38 @@ def test_wish_with_link_is_downloaded_and_played(login, youtube):
     assert [t for t, _ in queue()] == [track, track]
 
 
+def test_accepted_wish_can_play_next(login, add_track, youtube):
+    youtube[VIDEO] = True
+    admin, oma, dj = login("admin"), login("oma"), login("dj")
+    pool = [add_track(title=t) for t in ("Eins", "Zwei", "Drei")]
+    for track in pool[:2]:
+        dj.post(f"/api/queue/{track}")
+
+    def order():
+        return [q["title"] for q in admin.get("/api/live").json()["queue"]]
+
+    wish = oma.post("/api/wishes", json={"artist": "x", "title": "Drei", "url": ""}).json()["id"]
+    loaded = oma.post("/api/wishes", json={**SONG, "url": f"https://youtu.be/{VIDEO}"}).json()["id"]
+    assert admin.post(f"/api/wishes/{loaded}/accept", json={"first": True}).json() == {"state": "loading"}
+    assert settled(admin, loaded) is None
+    assert order() == [SONG["title"], "Eins", "Zwei"]
+    url = f"https://youtu.be/{VIDEO}"
+    assert (
+        admin.post(f"/api/wishes/{wish}/accept", json={"url": url, "first": False}).json()["state"]
+        == "accepted"
+    )
+    assert order() == [SONG["title"], "Eins", "Zwei", SONG["title"]]
+
+    # Auch von Hand: aus dem Pool und innerhalb der Warteschlange, aber nur als Admin
+    assert dj.post(f"/api/queue/{pool[2]}?first=true").status_code == 403
+    assert admin.post(f"/api/queue/{pool[2]}?first=true").status_code == 204
+    zwei = next(q["id"] for q in admin.get("/api/live").json()["queue"] if q["title"] == "Zwei")
+    assert dj.post(f"/api/queue/{zwei}/first").status_code == 403
+    assert admin.post(f"/api/queue/{zwei}/first").status_code == 204
+    assert order() == ["Zwei", "Drei", SONG["title"], "Eins", SONG["title"]]
+    assert admin.post("/api/queue/9999/first").status_code == 404
+
+
 def test_failed_download_reopens_the_wish(login, youtube):
     admin, oma = login("admin"), login("oma")
     wish = oma.post("/api/wishes", json={**SONG, "url": f"https://youtu.be/{VIDEO}"}).json()["id"]

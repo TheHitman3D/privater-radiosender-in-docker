@@ -150,17 +150,23 @@ function renderQueue() {
   const key = JSON.stringify(live.queue);
   if (key === queueShown) return;
   queueShown = key;
-  const rows = live.queue.map((q) =>
+  const top = live.queue.findIndex((q) => !q.planned);
+  const rows = live.queue.map((q, i) =>
     h("li", {},
       h("div", { className: "what" },
         h("p", {}, fullTitle(q)),
-        h("p", {}, [KIND[q.kind], clock(q.length), q.planned ? "nach Plan" : q.added_by_name && `von ${q.added_by_name}`].filter(Boolean).join(", "))),
-      (isAdmin || q.added_by === me.id) &&
-        h("button", {
-          onclick: () => run(() => api("DELETE", `/api/queue/${q.id}`)).then(refreshLive),
-        }, "Entfernen")));
+        h("p", {}, [KIND[q.kind], clock(q.length), q.added_by_name ? `von ${q.added_by_name}` : q.planned && "nach Plan"].filter(Boolean).join(", "))),
+      h("div", { className: "actions" },
+        isAdmin && !q.planned && !(i === top && q.front) &&
+          h("button", {
+            onclick: () => run(() => api("POST", `/api/queue/${q.id}/first`), `„${q.title}“ läuft als Nächstes`).then(refreshLive),
+          }, "Als Nächstes"),
+        (isAdmin || q.added_by === me.id) &&
+          h("button", {
+            onclick: () => run(() => api("DELETE", `/api/queue/${q.id}`)).then(refreshLive),
+          }, "Entfernen"))));
   $("#queue").replaceChildren(
-    ...(rows.length ? rows : [h("li", { className: "dim" }, "Leer. Titel kommen unter „Musik“ über „Einreihen“ hierher.")]),
+    ...(rows.length ? rows : [h("li", { className: "dim" }, "Leer. Lieder kommen mit „Als Nächstes“ oder „Einreihen“ hierher.")]),
   );
 }
 
@@ -191,18 +197,21 @@ function wishRow(w) {
   // Ohne Pool-Treffer und Link, oder wenn der Link nicht ging, muss man das Video erst aussuchen.
   const search = !w.track && (!w.video || w.error);
   const settle = (action, done) => run(action, done).then(() => Promise.all([refreshWishes(), refreshLive(), refreshJobs()]));
+  const accept = (first) => settle(() => api("POST", `/api/wishes/${w.id}/accept`, { first }), accepted(w.title, first, !w.track));
   return h("li", {},
     h("div", { className: "what" }, h("p", {}, fullTitle(w)), h("p", {}, `von ${w.user_name}`, from),
       w.error && h("p", { className: "error" }, w.error)),
     w.state === "loading"
       ? h("p", { className: "dim" }, "Wird von YouTube geladen, läuft danach.")
       : h("div", { className: "actions" },
-          h("button", {
-            onclick: search ? () => findSong(w) : () => settle(() => api("POST", `/api/wishes/${w.id}/accept`),
-              w.track ? `„${w.title}“ eingereiht` : `„${w.title}“ wird geladen und dann gespielt`),
-          }, search ? "Annehmen …" : "Annehmen"),
+          ...(search
+            ? [h("button", { onclick: () => findSong(w) }, "Annehmen …")]
+            : [h("button", { onclick: () => accept(true) }, "Als Nächstes"), h("button", { onclick: () => accept(false) }, "Einreihen")]),
           h("button", { onclick: () => settle(() => api("POST", `/api/wishes/${w.id}/decline`), "Abgelehnt") }, "Ablehnen")));
 }
+
+const accepted = (title, first, loads) =>
+  `„${title}“ ${loads ? "wird geladen und " : ""}${first ? `läuft ${loads ? "dann " : ""}als Nächstes` : loads ? "dann eingereiht" : "eingereiht"}`;
 
 const findBox = $("#find-song");
 let finding = null;
@@ -232,28 +241,32 @@ async function findSong(w) {
     h("li", {},
       h("div", { className: "what" }, h("p", {}, watch(x.video, x.title)),
         h("p", {}, [x.channel, x.length && clock(x.length), x.too_long && "zu lang"].filter(Boolean).join(", "))),
-      h("button", { type: "button", disabled: x.too_long, onclick: () => takeSong(videoUrl(x.video)) }, "Nehmen"))));
+      h("div", { className: "actions" },
+        h("button", { type: "button", disabled: x.too_long, onclick: () => takeSong(videoUrl(x.video), true) }, "Als Nächstes"),
+        h("button", { type: "button", disabled: x.too_long, onclick: () => takeSong(videoUrl(x.video), false) }, "Einreihen")))));
 }
 
-async function takeSong(url) {
+async function takeSong(url, first) {
   $("#find-error").textContent = "";
+  let state;
   try {
-    await api("POST", `/api/wishes/${finding.id}/accept`, { url });
+    ({ state } = await api("POST", `/api/wishes/${finding.id}/accept`, { url, first }));
   } catch (error) {
     $("#find-error").textContent = error.message;
     return;
   }
-  toast(`„${finding.title}“ angenommen`);
+  toast(accepted(finding.title, first, state === "loading"));
   findBox.close();
   refreshWishes();
   refreshLive();
   refreshJobs();
 }
-$("#find-paste").addEventListener("click", () => takeSong($("#find-url").value));
+$("#find-first").addEventListener("click", () => takeSong($("#find-url").value, true));
+$("#find-last").addEventListener("click", () => takeSong($("#find-url").value, false));
 $("#find-url").addEventListener("keydown", (event) => {
   if (event.key !== "Enter") return;
   event.preventDefault(); // sonst schließt die Eingabetaste das Fenster
-  takeSong(event.target.value);
+  takeSong(event.target.value, true);
 });
 findBox.addEventListener("close", () => (finding = null));
 
@@ -277,7 +290,7 @@ for (const input of document.querySelectorAll("#fire-mode input")) {
 $("#mode-hint").textContent = MODES[mode];
 
 function fire(track) {
-  const path = mode === "next" ? `/api/queue/${track.id}` : `/api/live/${mode}/${track.id}`;
+  const path = mode === "next" ? `/api/queue/${track.id}?first=true` : `/api/live/${mode}/${track.id}`;
   const message = mode === "next" ? "läuft nach dem aktuellen Titel" : "geht auf Sendung";
   return run(() => api("POST", path), `„${track.title}“ ${message}`).then(() => setTimeout(refreshLive, 1300));
 }
@@ -369,6 +382,8 @@ function trackRow(t) {
       "in Rotation"),
     h("div", { className: "actions" },
       h("button", { onclick: (e) => togglePreview(t, e.currentTarget), "data-preview": t.id }, "Vorhören"),
+      isAdmin && t.kind === "music" &&
+        h("button", { onclick: () => run(() => api("POST", `/api/queue/${t.id}?first=true`), `„${t.title}“ läuft als Nächstes`).then(refreshLive) }, "Als Nächstes"),
       h("button", { onclick: () => run(() => api("POST", `/api/queue/${t.id}`), `„${t.title}“ eingereiht`).then(refreshLive) }, "Einreihen"),
       t.kind !== "music" && h("button", { onclick: () => editPlan({ track_id: t.id }) }, "Planen"),
       mine && h("button", {
@@ -943,11 +958,17 @@ function renderJobs() {
         h("li", {},
           h("div", { className: "what" }, h("p", {}, j.label), j.error && h("p", { className: "error" }, j.error), j.note && h("p", { className: "note" }, j.note)),
           isActive(j) && typeof j.progress === "number" && h("progress", { max: 100, value: j.progress }),
-          j.state !== "error" && h("span", { className: j.state === "done" ? "ok" : "dim" }, STATE[j.state])))),
+          j.state !== "error" && h("span", { className: j.state === "done" ? "ok" : "dim" },
+            STATE[j.state] + (isActive(j) && j.first ? ", läuft dann als Nächstes" : "")),
+          isAdmin && j.id && j.kind === "music" && (isActive(j) ? !j.first : j.track_id) &&
+            h("button", { onclick: () => playJob(j) }, "Als Nächstes")))),
       all.some((j) => !isActive(j)) ? h("button", { onclick: clearJobs }, "Erledigte ausblenden") : "",
     );
   }
 }
+
+const playJob = (j) =>
+  run(() => api("POST", `/api/jobs/${j.id}/first`), accepted(j.label, true, isActive(j))).then(() => Promise.all([refreshJobs(), refreshLive()]));
 
 async function clearJobs() {
   for (let i = uploads.length - 1; i >= 0; i--) if (uploads[i].state === "error") uploads.splice(i, 1);

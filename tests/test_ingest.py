@@ -4,7 +4,7 @@ import time
 
 import pytest
 
-from app import auth, config, db, ingest
+from app import auth, check, config, db, ingest
 from app.ingest import Ingest, IngestError, youtube_id
 from app.names import split_title, title_from_filename
 
@@ -204,3 +204,36 @@ def test_youtube_limits(intake, user, tone, fake_youtube, configure):
 def test_youtube_error_is_reported(intake, user, fake_youtube):
     job = intake.wait(intake.add_youtube(user, f"https://youtu.be/{ID}", "music"))
     assert job.error.startswith("YouTube-Download fehlgeschlagen:") and "404" in job.error
+
+
+def test_new_song_plays_next_once_it_is_ready(intake, user, tone, monkeypatch):
+    def queued():
+        with db.connect() as con:
+            return [tuple(r) for r in con.execute("SELECT track_id, front FROM queue ORDER BY front DESC")]
+
+    def ended(job):
+        intake.wait(job)
+        while not job.ended:
+            time.sleep(0.01)
+        return job
+
+    hold = threading.Event()
+    monkeypatch.setattr(check, "twin_note", lambda _: hold.wait(30) and "")
+    path = tone("Band - Lied.mp3", seconds=1)
+    upload = config.TMP_DIR / "up-lied.mp3"
+    upload.write_bytes(path.read_bytes())
+    job = intake.add_file(user, upload, path.name, "music")
+    assert intake.play_first(job.id, user) and queued() == []
+    hold.set()
+    ended(job)
+    assert queued() == [(job.track_id, 1)]
+    # Nach der Aufnahme geht es auch noch, und bei einer schon vorhandenen Datei mit dem alten Titel
+    other = ended(intake.file(tone("Band - Zwei.mp3", seconds=1, freq=600)))
+    assert intake.play_first(other.id, user)
+    again = ended(intake.file(path))
+    assert again.state == "error" and intake.play_first(again.id, user)
+    assert queued() == [(job.track_id, 3), (other.track_id, 2)]
+    broken = config.TMP_DIR / "kaputt.mp3"
+    broken.write_bytes(b"kein Ton")
+    assert not intake.play_first(ended(intake.file(broken)).id, user)
+    assert not intake.play_first(999, user)

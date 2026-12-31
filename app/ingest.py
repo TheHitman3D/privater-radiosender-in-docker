@@ -20,7 +20,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from . import check, config, db, settings
+from . import check, config, db, lineup, settings
 from .media import SAFE_INPUT
 from .names import split_title, title_from_filename
 
@@ -34,6 +34,10 @@ SILENCE_PAD = 0.15
 class IngestError(Exception):
     """Fehler mit einer Meldung, die dem Benutzer gezeigt wird."""
 
+    def __init__(self, message: str, track_id: int | None = None):
+        super().__init__(message)
+        self.track_id = track_id  # der Titel, den es schon gibt
+
 
 @dataclass
 class Job:
@@ -45,6 +49,9 @@ class Job:
     progress: float | None = None
     error: str = ""
     note: str = ""  # Hinweis auf ein doppeltes Lied
+    track_id: int | None = None  # der neue Titel, oder der vorhandene, wenn es die Datei schon gab
+    first: bool = False  # soll als Nächstes laufen, sobald der Titel da ist
+    ended: bool = False
 
 
 def clock_text(seconds: float) -> str:
@@ -245,6 +252,23 @@ class Ingest:
         self._check_duplicate(f"yt:{video}")
         return self._submit(user_id, f"YouTube {video}", kind, self._from_youtube, video, after=after)
 
+    def play_first(self, job_id: int, user_id: int) -> bool:
+        """Der Titel läuft als Nächstes; ist er noch nicht fertig, sobald er da ist."""
+        with self._lock:
+            job = self.jobs.get(job_id)
+            if not job or (job.ended and not job.track_id):
+                return False
+            job.first = True
+            if job.ended:
+                self._put_first(job, user_id)
+        return True
+
+    @staticmethod
+    def _put_first(job: Job, user_id: int) -> None:
+        with db.connect() as con:
+            if con.execute("SELECT 1 FROM tracks WHERE id = ?", (job.track_id,)).fetchone():
+                lineup.add(con, job.track_id, user_id, first=True)
+
     def _submit(self, user_id, label, kind, work, *args, after=None) -> Job:
         job = Job(next(self._ids), user_id, label, kind)
         with self._lock:
@@ -259,7 +283,7 @@ class Ingest:
             work(job, *args)
             job.state = "done"
         except IngestError as e:
-            job.state, job.error = "error", str(e)
+            job.state, job.error, job.track_id = "error", str(e), e.track_id
         except subprocess.TimeoutExpired:
             job.state, job.error = "error", "Die Verarbeitung hat zu lange gedauert und wurde abgebrochen."
         except Exception:
@@ -270,13 +294,17 @@ class Ingest:
                 after(job)
             except Exception:
                 log.exception("Nacharbeit fehlgeschlagen: %s", job.label)
+        with self._lock:
+            job.ended = True
+            if job.first and job.track_id:
+                self._put_first(job, job.user_id)
 
     @staticmethod
     def _check_duplicate(source: str) -> None:
         with db.connect() as con:
-            row = con.execute("SELECT title FROM tracks WHERE source = ?", (source,)).fetchone()
+            row = con.execute("SELECT id, title FROM tracks WHERE source = ?", (source,)).fetchone()
         if row:
-            raise IngestError(f"Schon vorhanden: „{row['title']}“")
+            raise IngestError(f"Schon vorhanden: „{row['title']}“", row["id"])
 
     def _from_file(self, job: Job, path: Path, filename: str) -> None:
         try:
@@ -359,7 +387,7 @@ class Ingest:
         os.replace(path, target)
         try:
             with db.connect() as con:
-                track_id = con.execute(
+                job.track_id = con.execute(
                     "INSERT INTO tracks (kind, title, artist, file, source, duration, cue_in, cue_out, "
                     "gain_db, added_by, added_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (job.kind, title[:200], artist[:200], name, source, a.duration, a.cue_in, a.cue_out,
@@ -372,5 +400,5 @@ class Ingest:
             raise
         job.label = f"{artist} – {title}" if artist else title
         if job.kind == "music":
-            check.remember(track_id, target)
-            job.note = check.twin_note(track_id)
+            check.remember(job.track_id, target)
+            job.note = check.twin_note(job.track_id)

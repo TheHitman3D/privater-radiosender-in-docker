@@ -27,7 +27,7 @@ Sobald der erste Titel hochgeladen ist, geht der Sender los.
 | **Sets** | Feste Auswahl an Liedern, die zu einer bestimmten Zeit statt des Zufallsprogramms läuft: an Wochentagen, einmalig oder auf Knopfdruck, in fester Reihenfolge oder gemischt, einmal durch oder bis zu einer Uhrzeit. Lieder ohne Haken bei „in Rotation“ laufen nur in ihren Sets. Nach einem Neustart geht das Set an derselben Stelle weiter. |
 | **Doppelte Lieder** | Ein Knopf im Musikpool vergleicht alle Lieder am Klang und am Namen und schlägt vor, was weg kann. Gelöscht wird nur nach Bestätigung, in Sets und Sendeplan rückt der behaltene Titel nach. Dazu kommen Vorschläge für unsaubere Namen wie „(Official Video)“. Neue Uploads werden sofort verglichen. |
 | **Klang** | Alle Titel werden auf gleiche Lautheit gebracht (−16 LUFS), Stille am Anfang und Ende entfällt, Musik wird überblendet. |
-| **Liedwünsche** | Auf der Hörerseite Interpret und Titel angeben, auf Wunsch mit YouTube-Link. Der Admin nimmt unter *Sendung* an oder lehnt ab. Angenommene Lieder laufen als Nächstes. Fehlt das Lied im Pool, wird es von YouTube geholt, ohne Link wählt der Admin aus den Suchtreffern. |
+| **Liedwünsche** | Auf der Hörerseite Interpret und Titel angeben, auf Wunsch mit YouTube-Link. Der Admin entscheidet unter *Sendung*: „Als Nächstes“ spielt das Lied direkt nach dem laufenden, „Einreihen“ stellt es hinten an, oder er lehnt ab. Fehlt das Lied im Pool, wird es von YouTube geholt, ohne Link wählt der Admin aus den Suchtreffern. |
 | **Einladen per Link** | Unter *Zugänge* einen Link für eine Person erstellen. Er funktioniert einmal, schaltet genau ein Gerät ohne Passwort frei und verfällt ungenutzt nach 7 Tagen. Jedes weitere Gerät braucht einen neuen Link, verlorene Geräte lassen sich einzeln sperren. |
 | **Designs** | Fünf Designs für Hörerseite und Anmeldung, umschaltbar unter *Einstellungen*: Magisches Auge, Kofferradio, Kassette, Plattencover, Anzeigetafel. Das passende Bild erscheint auch auf Sperrbildschirm und Autodisplay. |
 | **Rollen** | *Hören*: Radio und Liedwünsche. *DJ*: zusätzlich Musik hochladen und einreihen. *Admin*: alles. |
@@ -154,6 +154,7 @@ python -m venv .venv && .venv/bin/pip install -r requirements-dev.txt   # ffmpeg
 | `app/check.py`, `app/fingerprint.py` | doppelte Lieder finden und aufräumen, Vergleich am Klang |
 | `app/names.py` | Titel und Interpret lesen und vergleichen |
 | `app/wishes.py` | Liedwünsche |
+| `app/lineup.py` | Warteschlange und „Als Nächstes“ |
 | `app/static/designs/` | Designs, je ein Ordner mit `style.css`, `cover.png` und `preview.png`. Ein neues kommt zusätzlich in `Design` (`app/settings.py`) und `DESIGNS` (`admin.js`). |
 | `app/ingest.py` | Uploads und YouTube prüfen und einmessen |
 | `app/main.py` | Seiten und API |

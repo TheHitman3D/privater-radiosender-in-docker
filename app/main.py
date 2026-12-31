@@ -18,7 +18,7 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Stre
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-from . import auth, certs, check, config, db, ingest, schedule, sets, settings, wishes
+from . import auth, certs, check, config, db, ingest, lineup, schedule, sets, settings, wishes
 from .auth import User
 from .engine import LEAD, LISTENER_DELAY, Broadcaster, Engine, Mixer
 from .media import EXTENSIONS
@@ -407,6 +407,12 @@ def clear_jobs(request: Request, user: AsDj):
     request.app.state.ingest.clear_finished(None if user.can("admin") else user.id)
 
 
+@app.post("/api/jobs/{job_id}/first", status_code=204)
+def play_job_first(job_id: int, request: Request, user: AsAdmin):
+    if not request.app.state.ingest.play_first(job_id, user.id):
+        raise HTTPException(409, "Dieser Titel ist nicht angekommen.")
+
+
 # --- Musikprüfung ----------------------------------------------------------------------------
 
 
@@ -443,10 +449,10 @@ def name_is_fine(track_id: int, _: AsAdmin):
 def live(request: Request, user: AsDj):
     with db.connect() as con:
         queue = con.execute(
-            "SELECT q.id, q.added_by, q.planned, t.id AS track_id, t.kind, t.title, t.artist, "
+            "SELECT q.id, q.added_by, q.planned, q.front, t.id AS track_id, t.kind, t.title, t.artist, "
             "t.cue_out - t.cue_in AS length, u.name AS added_by_name "
             "FROM queue q JOIN tracks t ON t.id = q.track_id LEFT JOIN users u ON u.id = q.added_by "
-            "ORDER BY q.planned DESC, q.id"
+            f"ORDER BY {lineup.ORDER}"
         ).fetchall()
     listeners = list(request.app.state.broadcaster.listeners)
     return {
@@ -460,7 +466,9 @@ def live(request: Request, user: AsDj):
 
 
 @app.post("/api/queue/{track_id}", status_code=204)
-def enqueue(track_id: int, user: AsDj):
+def enqueue(track_id: int, user: AsDj, first: bool = False):
+    if first and not user.can("admin"):
+        raise HTTPException(403, "Vordrängeln darf nur der Admin.")
     item = get_item(track_id)
     if not item:
         raise HTTPException(404, "Diesen Titel gibt es nicht mehr.")
@@ -468,7 +476,14 @@ def enqueue(track_id: int, user: AsDj):
     with db.connect() as con:
         if con.execute("SELECT count(*) FROM queue").fetchone()[0] >= 100:
             raise HTTPException(409, "Die Warteschlange ist voll.")
-        con.execute("INSERT INTO queue (track_id, added_by) VALUES (?, ?)", (track_id, user.id))
+        lineup.add(con, track_id, user.id, first)
+
+
+@app.post("/api/queue/{queue_id}/first", status_code=204)
+def move_first(queue_id: int, _: AsAdmin):
+    with db.connect() as con:
+        if not lineup.move_first(con, queue_id):
+            raise HTTPException(404, "Der Titel ist nicht mehr in der Warteschlange.")
 
 
 @app.delete("/api/queue/{queue_id}", status_code=204)
@@ -518,8 +533,14 @@ def search_wish(wish_id: int, _: AsAdmin):
 
 
 @app.post("/api/wishes/{wish_id}/accept")
-def accept_wish(wish_id: int, request: Request, user: AsAdmin, url: Annotated[Url, Body(embed=True)] = ""):
-    return {"state": wishes.accept(request.app.state.ingest, user.id, wish_id, url)}
+def accept_wish(
+    wish_id: int,
+    request: Request,
+    user: AsAdmin,
+    url: Annotated[Url, Body()] = "",
+    first: Annotated[bool, Body()] = False,
+):
+    return {"state": wishes.accept(request.app.state.ingest, user.id, wish_id, url, first)}
 
 
 @app.post("/api/wishes/{wish_id}/decline", status_code=204)

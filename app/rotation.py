@@ -7,7 +7,7 @@ import time
 from collections import deque
 from dataclasses import dataclass
 
-from . import config, db, schedule, sets, settings
+from . import config, db, lineup, schedule, sets, settings
 
 log = logging.getLogger("radio.rotation")
 
@@ -50,7 +50,8 @@ def get_item(track_id: int) -> Item | None:
 class Rotation:
     """Reihenfolge: gewünschte Spots, fälliger Werbeblock, dann Musik (Wunschtitel, laufendes Set, Pool).
 
-    Vor der Musik läuft die für dieses Lied geplante Ansage, sonst eine fällige aus der Rotation.
+    Vor der Musik läuft die für dieses Lied geplante Ansage, sonst eine fällige aus der Rotation. Ein Lied mit
+    „Als Nächstes“ kommt vor fälliger Werbung und Ansagen; die folgen direkt danach.
     """
 
     def __init__(self, clock=time.time):
@@ -68,27 +69,31 @@ class Rotation:
     def next_item(self) -> Item | None:
         cfg = settings.load()
         with db.connect() as con:
+            queued = con.execute(
+                "SELECT q.id AS queue_id, t.* FROM queue q JOIN tracks t ON t.id = q.track_id "
+                f"ORDER BY {lineup.ORDER} LIMIT 1"
+            ).fetchone()
+            at_once = con.execute("SELECT 1 FROM queue WHERE front LIMIT 1").fetchone()
+            if at_once:
+                self._forget_chosen()
             while self.pending:
                 if item := self._item(con, self.pending.popleft()):
                     return item
-            queued = con.execute(
-                "SELECT q.id AS queue_id, t.* FROM queue q JOIN tracks t ON t.id = q.track_id "
-                "ORDER BY q.planned DESC, q.id LIMIT 1"
-            ).fetchone()
             if queued and queued["kind"] != "music":
                 return self._take_queued(con, queued)
-            if ad := self._due_ad(con, cfg):
+            # Ein schon angefangener Werbeblock läuft aber zu Ende.
+            if (self.ad_block or not at_once) and (ad := self._due_ad(con, cfg)):
                 return ad
-            song = self._take_queued(con, queued) if queued else self._from_set(con) or self._from_pool(con)
+            song = _item(queued) if queued else self._from_set(con) or self._from_pool(con)
             planned = schedule.spots_before(con, song.track_id) if song else []
             self.chosen = {song.track_id, *planned} if song and not queued else set()
-            if planned:
-                return self._introduce(con, song, planned)
-            if jingle := self._due_jingle(con, cfg):
-                if song:
+            if not planned and not at_once and (jingle := self._due_jingle(con, cfg)):
+                if song and not queued:  # sonst bleibt es solange in der Warteschlange
                     self.pending.append(song.track_id)
                 return jingle
-            return song
+            if queued:
+                self._take_queued(con, queued)
+            return self._introduce(con, song, planned) if planned else song
 
     def _introduce(self, con, song: Item, planned: list[int]) -> Item | None:
         self.pending.extend([*planned[1:], song.track_id])
@@ -189,12 +194,15 @@ class Rotation:
         with db.connect() as con:
             con.execute("INSERT INTO queue (track_id, planned) VALUES (?, 1)", (track_id,))
 
+    def _forget_chosen(self) -> None:
+        self.pending = deque(i for i in self.pending if i not in self.chosen)
+
     def make_room(self, upnext: Item | None) -> bool:
         """Ein Set beginnt: Was der Zufall schon ausgesucht hat, entfällt samt der Ansage dafür.
 
         Liefert, ob `upnext` trotzdem laufen soll, weil es gewünscht oder geplant ist.
         """
-        self.pending = deque(i for i in self.pending if i not in self.chosen)
+        self._forget_chosen()
         return upnext is not None and upnext.track_id not in self.chosen
 
     def open_set(self) -> Item | None:
