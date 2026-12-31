@@ -22,6 +22,7 @@
     <nav id="tabs">
       <a href="#/sendung">Sendung<span class="badge" id="wish-count" hidden></span></a>
       <a href="#/musik">Musik</a>
+      <a href="#/sets" data-role="admin" hidden>Sets</a>
       <a href="#/spots" data-role="admin" hidden>Werbung &amp; Ansagen</a>
       <a href="#/einstellungen" data-role="admin" hidden>Einstellungen</a>
       <a href="#/zugaenge" data-role="admin" hidden>Zugänge</a>
@@ -71,13 +72,26 @@
         </form>
       </div>
       <div class="jobs"></div>
+      <div id="check" class="check" hidden></div>
       <div class="row">
         <h1>Musikpool</h1>
         <p class="dim" id="pool-size"></p>
+        <button id="start-check" data-role="admin" hidden>Doppelte Lieder suchen</button>
         <input type="search" id="search" placeholder="Titel oder Interpret suchen" aria-label="Musikpool durchsuchen">
       </div>
       <ul class="list" id="tracks"></ul>
       <button id="more" hidden>Weitere anzeigen</button>
+    </section>
+
+    <section id="sets" hidden>
+      <div class="row">
+        <h1>Sets</h1>
+        <button class="solid" id="add-set">Set anlegen</button>
+      </div>
+      <p class="dim">Ein Set ist deine feste Auswahl an Liedern. Es läuft zu seiner Zeit statt des Zufallsprogramms.
+        Ansagen, Werbung und Lieder aus der Warteschlange kommen auch dabei dran.</p>
+      <p class="error server-clock"></p>
+      <ul class="list" id="set-list"></ul>
     </section>
 
     <section id="spots" hidden>
@@ -102,7 +116,7 @@
       </div>
       <p class="dim">Ansagen und Werbung zu einer festen Uhrzeit oder immer direkt vor einem bestimmten Lied.
         Soll etwas nur nach Plan laufen, nimm unten das Häkchen „in Rotation“ weg.</p>
-      <p class="error" id="plan-clock"></p>
+      <p class="error server-clock"></p>
       <ul class="list" id="plan-list"></ul>
       <h1>Ansagen</h1>
       <p class="dim" id="jingle-plan"></p>
@@ -202,6 +216,50 @@
     <select data-when="before" name="before_id" size="7" aria-label="Lied"></select>
     <p class="error" role="alert"></p>
     <div class="row end"><button type="button" id="plan-cancel">Abbrechen</button><button class="solid" value="ok">Speichern</button></div>
+  </form></dialog>
+  <dialog id="edit-set"><form method="dialog">
+    <h2 id="set-title"></h2>
+    <label class="wide">Name <input name="name" required maxlength="60" autocomplete="off" placeholder="z. B. Freitagabend"></label>
+    <div class="songs">
+      <h3>Lieder im Set</h3>
+      <p class="dim" id="set-size"></p>
+      <ol class="list" id="set-songs"></ol>
+    </div>
+    <div class="songs">
+      <h3>Aus dem Musikpool hinzufügen</h3>
+      <input type="search" id="set-search" placeholder="Titel oder Interpret suchen" aria-label="Musikpool durchsuchen" autocomplete="off">
+      <ul class="list" id="set-pool"></ul>
+      <button type="button" id="set-add-all"></button>
+    </div>
+    <fieldset class="segmented wide">
+      <legend class="sr">Wann?</legend>
+      <label><input type="radio" name="when" value="days"><span>Regelmäßig</span></label>
+      <label><input type="radio" name="when" value="date"><span>Einmalig</span></label>
+      <label><input type="radio" name="when" value="never"><span>Nur per Knopf</span></label>
+    </fieldset>
+    <fieldset class="days wide" data-when="days">
+      <legend>Wochentage</legend>
+    </fieldset>
+    <label data-when="date">Datum <input name="date" type="date"></label>
+    <div class="row times" data-when="days date">
+      <label>Beginn <input name="time" type="time"></label>
+      <label>Ende <select name="ending">
+        <option value="once">wenn jedes Lied einmal lief</option>
+        <option value="until">zu einer Uhrzeit</option>
+      </select></label>
+      <label id="set-until">Bis <input name="until" type="time"></label>
+    </div>
+    <label data-when="days date">Start <select name="mode">
+      <option value="next">nach dem laufenden Titel</option>
+      <option value="now">pünktlich, laufender Titel bricht ab</option>
+    </select></label>
+    <label>Reihenfolge <select name="shuffle">
+      <option value="">wie in der Liste</option>
+      <option value="1">gemischt</option>
+    </select></label>
+    <p class="dim wide" id="set-hint"></p>
+    <p class="error wide" role="alert"></p>
+    <div class="row end wide"><button type="button" id="set-cancel">Abbrechen</button><button class="solid" value="ok">Speichern</button></div>
   </form></dialog>
   <dialog id="ask"><form method="dialog">
     <h2 id="ask-title"></h2>

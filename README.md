@@ -24,6 +24,8 @@ Sobald der erste Titel hochgeladen ist, geht der Sender los.
 | **Grenzen** | Höchstlänge für Musik (Standard 10 Minuten) und für Spots (2 Minuten), dazu eine maximale Dateigröße. Gemessen wird die echte Länge, nicht die Angabe im Dateikopf. |
 | **Ansagen und Werbung** | Automatisch (Ansage alle *n* Titel, Werbeblock alle *n* Minuten) oder per Knopfdruck: über die Musik gelegt, sofort oder nach dem laufenden Titel. Aus der Rotation wird gezogen wie aus einem Lostopf: zufällig, aber jeder Spot kommt einmal dran, bevor sich einer wiederholt. Ohne Haken bei „in Rotation“ läuft ein Spot nur auf Knopfdruck oder nach Plan. |
 | **Sendeplan** | Spots zu festen Uhrzeiten (an Wochentagen oder einmalig) oder immer direkt vor einem bestimmten Lied. Es gilt die Uhr des Servers, die Zeitzone steht in der `.env` unter `TZ`. Termine, während der Sender aus war, werden nicht nachgeholt. |
+| **Sets** | Feste Auswahl an Liedern, die zu einer bestimmten Zeit statt des Zufallsprogramms läuft: an Wochentagen, einmalig oder auf Knopfdruck, in fester Reihenfolge oder gemischt, einmal durch oder bis zu einer Uhrzeit. Lieder ohne Haken bei „in Rotation“ laufen nur in ihren Sets. Nach einem Neustart geht das Set an derselben Stelle weiter. |
+| **Doppelte Lieder** | Ein Knopf im Musikpool vergleicht alle Lieder am Klang und am Namen und schlägt vor, was weg kann. Gelöscht wird nur nach Bestätigung, in Sets und Sendeplan rückt der behaltene Titel nach. Dazu kommen Vorschläge für unsaubere Namen wie „(Official Video)“. Neue Uploads werden sofort verglichen. |
 | **Klang** | Alle Titel werden auf gleiche Lautheit gebracht (−16 LUFS), Stille am Anfang und Ende entfällt, Musik wird überblendet. |
 | **Liedwünsche** | Auf der Hörerseite Interpret und Titel angeben, auf Wunsch mit YouTube-Link. Der Admin nimmt unter *Sendung* an oder lehnt ab. Angenommene Lieder laufen als Nächstes. Fehlt das Lied im Pool, wird es von YouTube geholt, ohne Link wählt der Admin aus den Suchtreffern. |
 | **Einladen per Link** | Unter *Zugänge* einen Link für eine Person erstellen. Er funktioniert einmal, schaltet genau ein Gerät ohne Passwort frei und verfällt ungenutzt nach 7 Tagen. Jedes weitere Gerät braucht einen neuen Link, verlorene Geräte lassen sich einzeln sperren. |
@@ -148,6 +150,9 @@ python -m venv .venv && .venv/bin/pip install -r requirements-dev.txt   # ffmpeg
 | `app/engine.py` | Mischer, MP3-Kodierer und Verteilung an die Hörer |
 | `app/rotation.py` | entscheidet, was als Nächstes läuft |
 | `app/schedule.py` | Sendeplan: Uhrzeiten und „vor einem Lied“ |
+| `app/sets.py` | Sets: Start, Reihenfolge, Ende |
+| `app/check.py`, `app/fingerprint.py` | doppelte Lieder finden und aufräumen, Vergleich am Klang |
+| `app/names.py` | Titel und Interpret lesen und vergleichen |
 | `app/wishes.py` | Liedwünsche |
 | `app/static/designs/` | Designs, je ein Ordner mit `style.css`, `cover.png` und `preview.png`. Ein neues kommt zusätzlich in `Design` (`app/settings.py`) und `DESIGNS` (`admin.js`). |
 | `app/ingest.py` | Uploads und YouTube prüfen und einmessen |

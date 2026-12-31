@@ -98,6 +98,7 @@ function showTab() {
   }
   showTitle();
   if (active.hash === "#/zugaenge") loadUsers();
+  if (active.hash === "#/sets") loadSets();
 }
 
 /** Offene Wünsche stehen auch im Titel, damit man sie bei anderen Browser-Tabs im Vordergrund sieht. */
@@ -120,6 +121,7 @@ async function refreshLive() {
     $("#live-meta").textContent = "Keine Verbindung zum Server";
     return;
   }
+  if (isAdmin && live && (live.set !== state.set || (state.set && live.track?.id !== state.track?.id))) loadSets();
   live = { ...state, at: Date.now() };
   $("#live-title").textContent = state.track ? fullTitle(state.track) : "Sendepause";
   $("#skip").disabled = !state.track;
@@ -139,7 +141,7 @@ function tick() {
     return;
   }
   const left = live.track.length - live.position - (Date.now() - live.at) / 1000;
-  const over = live.overlay ? `, darüber: ${live.overlay.title}` : "";
+  const over = (live.overlay ? `, darüber: ${live.overlay.title}` : "") + (live.set ? `, Set „${live.set}“` : "");
   $("#live-meta").textContent = `${KIND[live.track.kind]}, noch ${clock(left)}${over}, ${people}`;
 }
 
@@ -316,6 +318,7 @@ async function loadTracks() {
   renderTracks();
   if (isAdmin) {
     loadPlans();
+    loadSets();
     renderCarts();
     for (const kind of ["jingle", "ad"]) {
       const items = tracks.filter((t) => t.kind === kind);
@@ -326,13 +329,19 @@ async function loadTracks() {
   }
 }
 
+/** Alle Lieder, in denen jedes Suchwort vorkommt. */
+function findMusic(text) {
+  const words = text.toLowerCase().split(/\s+/).filter(Boolean);
+  return tracks.filter((t) => t.kind === "music" && words.every((w) => fullTitle(t).toLowerCase().includes(w)));
+}
+const byName = (a, b) => fullTitle(a).localeCompare(fullTitle(b), "de");
+
 function renderTracks() {
-  const words = $("#search").value.toLowerCase().split(/\s+/).filter(Boolean);
-  const music = tracks.filter((t) => t.kind === "music");
-  const found = music.filter((t) => words.every((w) => fullTitle(t).toLowerCase().includes(w)));
+  const music = findMusic("");
+  const found = findMusic($("#search").value);
   const total = music.filter((t) => t.enabled).reduce((sum, t) => sum + t.length, 0);
   $("#pool-size").textContent = `${music.length} Titel, ${length(total)} in Rotation`;
-  const empty = words.length ? "Kein Treffer." : "Noch keine Musik. Lade oben die ersten Titel hoch, dann geht der Sender los.";
+  const empty = $("#search").value.trim() ? "Kein Treffer." : "Noch keine Musik. Lade oben die ersten Titel hoch, dann geht der Sender los.";
   $("#tracks").replaceChildren(
     ...(found.length ? found.slice(0, visible).map(trackRow) : [h("li", { className: "dim" }, empty)]),
   );
@@ -385,8 +394,18 @@ const planBox = $("#edit-plan");
 const planForm = planBox.querySelector("form");
 let planEntry = {};
 
-planForm.querySelector(".days").append(...DAYS.map((day, i) =>
-  h("label", {}, h("input", { type: "checkbox", name: "days", value: i }), h("span", {}, day))));
+for (const box of document.querySelectorAll(".days")) {
+  box.append(...DAYS.map((day, i) =>
+    h("label", {}, h("input", { type: "checkbox", name: "days", value: i }), h("span", {}, day))));
+}
+
+/** Blendet je nach Auswahl bei „Wann?“ die passenden Felder ein. */
+function showWhen(form) {
+  const { when, date } = form.elements;
+  for (const el of form.querySelectorAll("[data-when]")) el.hidden = !el.dataset.when.split(" ").includes(when.value);
+  date.required = when.value === "date";
+}
+const chosenDays = (form) => [...form.elements.days].filter((box) => box.checked).map((box) => Number(box.value));
 
 function dayNames(days) {
   const key = days.join("");
@@ -398,13 +417,19 @@ function dayNames(days) {
 /** Die Zeiten kommen in der Uhr des Servers und werden so angezeigt, wie sie sind. */
 const day = (iso) => new Date(`${iso.slice(0, 10)}T12:00`).toLocaleDateString("de", { weekday: "short", day: "numeric", month: "long", year: "numeric" });
 
+function checkClock(serverTime) {
+  const drift = Math.abs(new Date(serverTime) - Date.now()) / 60000;
+  for (const el of document.querySelectorAll(".server-clock")) {
+    el.textContent = drift > 3
+      ? `Die Uhr des Servers zeigt ${serverTime.slice(11)} Uhr. Nach ihr richtet sich der Plan. Die Zeitzone steht in der Datei .env unter TZ.`
+      : "";
+  }
+}
+
 async function loadPlans() {
   const plan = await api("GET", "/api/schedules").catch(() => null);
   if (!plan) return;
-  const drift = Math.abs(new Date(plan.server_time) - Date.now()) / 60000;
-  $("#plan-clock").textContent = drift > 3
-    ? `Die Uhr des Servers zeigt ${plan.server_time.slice(11)} Uhr. Nach ihr richtet sich der Plan. Die Zeitzone steht in der Datei .env unter TZ.`
-    : "";
+  checkClock(plan.server_time);
   const rows = plan.entries.map((p) => {
     const before = p.rule === "before";
     const what = before
@@ -422,21 +447,17 @@ async function loadPlans() {
 }
 
 function showPlanFields() {
-  const { when, mode: how, time, date } = planForm.elements;
-  for (const el of planForm.querySelectorAll("[data-when]")) el.hidden = !el.dataset.when.split(" ").includes(when.value);
+  const { when, mode: how, time } = planForm.elements;
+  showWhen(planForm);
   time.required = when.value !== "before";
-  date.required = when.value === "date";
   $("#plan-mode-hint").textContent = PLAN_HINTS[how.value];
 }
 planForm.addEventListener("change", showPlanFields);
 
 function listPlanSongs() {
-  const words = $("#plan-search").value.toLowerCase().split(/\s+/).filter(Boolean);
   const select = planForm.elements.before_id;
   const chosen = select.value || String(planEntry.before_id ?? "");
-  const found = tracks
-    .filter((t) => t.kind === "music" && words.every((w) => fullTitle(t).toLowerCase().includes(w)))
-    .sort((a, b) => fullTitle(a).localeCompare(fullTitle(b), "de"));
+  const found = findMusic($("#plan-search").value).sort(byName);
   select.replaceChildren(...found.map((t) => h("option", { value: t.id }, fullTitle(t))));
   select.value = chosen;
   if (found.length === 1) select.value = found[0].id;
@@ -473,11 +494,11 @@ $("#plan-cancel").addEventListener("click", () => planBox.close());
 
 planForm.addEventListener("submit", async (event) => {
   event.preventDefault();
-  const { track_id, when, days, date, time, mode: how, before_id } = planForm.elements;
+  const { track_id, when, date, time, mode: how, before_id } = planForm.elements;
   const body = { track_id: Number(track_id.value), rule: when.value === "before" ? "before" : "time" };
   if (when.value === "before") body.before_id = Number(before_id.value) || null;
   else Object.assign(body, { time: time.value, mode: how.value });
-  if (when.value === "days") body.days = [...days].filter((box) => box.checked).map((box) => Number(box.value));
+  if (when.value === "days") body.days = chosenDays(planForm);
   if (when.value === "date") body.date = date.value;
   try {
     await api(planEntry.id ? "PUT" : "POST", `/api/schedules${planEntry.id ? `/${planEntry.id}` : ""}`, body);
@@ -488,6 +509,321 @@ planForm.addEventListener("submit", async (event) => {
     planForm.querySelector(".error").textContent = error.message;
   }
 });
+
+// --- Sets ------------------------------------------------------------------------------------
+
+const setBox = $("#edit-set");
+const setForm = setBox.querySelector("form");
+let setEntry = {};
+let setSongs = []; // IDs in der Reihenfolge des Sets
+
+async function loadSets() {
+  const data = await api("GET", "/api/sets").catch(() => null);
+  if (!data) return;
+  checkClock(data.server_time);
+  $("#set-list").replaceChildren(
+    ...(data.entries.length ? data.entries.map(setRow) : [h("li", { className: "dim" }, "Noch keine Sets.")]),
+  );
+}
+
+const songCount = (n) => (n === 1 ? "1 Lied" : `${n} Lieder`);
+
+function setRow(s) {
+  const act = (action, done) => run(action, done).then(() => Promise.all([loadSets(), refreshLive()]));
+  const timing = !s.time ? "Nur per Knopf"
+    : `${s.date ? day(s.date) : dayNames(s.days)} ${s.until ? `von ${s.time} bis ${s.until}` : `ab ${s.time}`} Uhr`;
+  const state = s.running ? `läuft gerade, ${s.played} von ${s.track_ids.length} gespielt`
+    : !s.time ? "" : !s.next_run ? "vorbei" : s.date ? "" : `nächstes Mal ${day(s.next_run)}`;
+  const count = s.track_ids.length;
+  return h("li", {},
+    h("div", { className: s.running || s.next_run || !s.time ? "what" : "what off" },
+      h("p", {}, s.name, s.running && h("span", { className: "badge" }, "läuft")),
+      h("p", {}, [timing, s.shuffle && "gemischt", state].filter(Boolean).join(", ")),
+      count ? h("p", {}, `${songCount(count)}, ${length(s.length)}`) : h("p", { className: "error" }, "Alle Lieder dieses Sets wurden gelöscht.")),
+    h("div", { className: "actions" },
+      s.running
+        ? h("button", { onclick: () => act(() => api("POST", `/api/sets/${s.id}/stop`), `„${s.name}“ beendet, der laufende Titel spielt zu Ende`) }, "Beenden")
+        : h("button", { disabled: !count, onclick: () => act(() => api("POST", `/api/sets/${s.id}/start`), `„${s.name}“ beginnt nach dem laufenden Titel`) }, "Jetzt starten"),
+      h("button", { onclick: () => editSet(s) }, "Bearbeiten"),
+      dangerButton("Löschen", "Wirklich löschen?", () =>
+        act(() => api("DELETE", `/api/sets/${s.id}`), `Set „${s.name}“ gelöscht`))));
+}
+
+function renderSetSongs() {
+  const songs = setSongs.map((id) => tracks.find((t) => t.id === id)).filter(Boolean);
+  const total = songs.reduce((sum, t) => sum + t.length, 0);
+  $("#set-size").textContent = songs.length ? `${songCount(songs.length)}, ${length(total)}` : "Noch leer. Füge Lieder aus dem Musikpool hinzu.";
+  $("#set-songs").replaceChildren(...songs.map((t) =>
+    h("li", { "data-id": t.id },
+      h("button", {
+        type: "button", className: "grip", "aria-label": `${t.title} verschieben, mit den Pfeiltasten hoch und runter`,
+        onpointerdown: dragSong, onkeydown: nudgeSong,
+      }),
+      h("p", { className: "what" }, fullTitle(t)),
+      h("span", { className: "time" }, clock(t.length)),
+      h("button", {
+        type: "button", "aria-label": `${t.title} aus dem Set nehmen`,
+        onclick: () => {
+          setSongs = setSongs.filter((id) => id !== t.id);
+          renderSetSongs();
+          renderSetPool();
+        },
+      }, "Entfernen"))));
+  showSetFields();
+}
+
+const readOrder = () => (setSongs = [...$("#set-songs").children].map((li) => Number(li.dataset.id)));
+
+/** Ziehen mit Maus oder Finger. */
+function dragSong(event) {
+  event.preventDefault();
+  const grip = event.currentTarget;
+  const row = grip.closest("li");
+  const list = row.parentElement;
+  grip.setPointerCapture(event.pointerId);
+  row.classList.add("dragging");
+  const move = (e) => {
+    const box = list.getBoundingClientRect();
+    if (e.clientY < box.top + 24) list.scrollTop -= 12;
+    if (e.clientY > box.bottom - 24) list.scrollTop += 12;
+    const middle = (li) => li.getBoundingClientRect().top + li.offsetHeight / 2;
+    // Die Nachbarn rücken, nicht die Zeile selbst: Sonst verliert der Griff den Zeiger.
+    for (let li; (li = row.previousElementSibling) && e.clientY < middle(li); ) row.after(li);
+    for (let li; (li = row.nextElementSibling) && e.clientY > middle(li); ) row.before(li);
+  };
+  const drop = () => {
+    grip.removeEventListener("pointermove", move);
+    row.classList.remove("dragging");
+    readOrder();
+  };
+  grip.addEventListener("pointermove", move);
+  grip.addEventListener("lostpointercapture", drop, { once: true });
+}
+
+function nudgeSong(event) {
+  const row = event.currentTarget.closest("li");
+  if (event.key === "ArrowUp") row.previousElementSibling?.before(row);
+  else if (event.key === "ArrowDown") row.nextElementSibling?.after(row);
+  else return;
+  event.preventDefault();
+  event.currentTarget.focus();
+  row.scrollIntoView({ block: "nearest" });
+  readOrder();
+}
+
+const SET_POOL = 50;
+function renderSetPool() {
+  const found = findMusic($("#set-search").value).filter((t) => !setSongs.includes(t.id)).sort(byName);
+  const add = (songs) => {
+    setSongs.push(...songs.map((t) => t.id));
+    renderSetSongs();
+    renderSetPool();
+  };
+  $("#set-pool").replaceChildren(...found.slice(0, SET_POOL).map((t) =>
+    h("li", {}, h("p", { className: "what" }, fullTitle(t)), h("span", { className: "time" }, clock(t.length)),
+      h("button", { type: "button", "aria-label": `${t.title} hinzufügen`, onclick: () => add([t]) }, "Hinzufügen"))));
+  if (!found.length) {
+    $("#set-pool").append(h("li", { className: "dim" }, tracks.some((t) => t.kind === "music") ? "Kein weiterer Treffer." : "Noch keine Musik im Pool."));
+  }
+  $("#set-add-all").hidden = found.length < 2;
+  $("#set-add-all").textContent = `Alle ${found.length} hinzufügen`;
+  $("#set-add-all").onclick = () => add(found);
+}
+$("#set-search").addEventListener("input", renderSetPool);
+for (const id of ["#set-search", "#plan-search"]) {
+  $(id).addEventListener("keydown", (event) => event.key === "Enter" && event.preventDefault());
+}
+
+function showSetFields() {
+  const { when, time, ending, until, shuffle } = setForm.elements;
+  showWhen(setForm);
+  const planned = when.value !== "never";
+  const fixedEnd = planned && ending.value === "until";
+  time.required = planned;
+  until.required = fixedEnd;
+  $("#set-until").hidden = !fixedEnd;
+  let hint = "";
+  if (fixedEnd) {
+    hint = shuffle.value
+      ? "Jedes Lied kommt einmal dran, dann wird neu gemischt. Der letzte Titel läuft zu Ende."
+      : "Danach geht es wieder von vorn los, bis die Zeit um ist. Der letzte Titel läuft zu Ende.";
+  } else if (planned && time.value && setSongs.length) {
+    const total = tracks.filter((t) => setSongs.includes(t.id)).reduce((sum, t) => sum + t.length, 0);
+    const end = new Date(new Date(`2026-01-01T${time.value}`).getTime() + total * 1000);
+    hint = `Dauert ohne Ansagen und Werbung bis etwa ${end.toTimeString().slice(0, 5)} Uhr.`;
+  }
+  $("#set-hint").textContent = hint;
+}
+setForm.addEventListener("change", showSetFields);
+
+function editSet(entry) {
+  setEntry = entry;
+  setSongs = [...(entry.track_ids ?? [])];
+  setForm.reset();
+  setForm.querySelector(".error").textContent = "";
+  $("#set-title").textContent = entry.id ? "Set bearbeiten" : "Set anlegen";
+  const { name, when, days, date, time, until, ending, mode: how, shuffle } = setForm.elements;
+  name.value = entry.name ?? "";
+  when.value = entry.id && !entry.time ? "never" : entry.date ? "date" : "days";
+  for (const box of days) box.checked = !entry.days?.length || entry.days.includes(Number(box.value));
+  date.value = entry.date ?? "";
+  time.value = entry.time ?? "";
+  until.value = entry.until ?? "";
+  ending.value = entry.until ? "until" : "once";
+  how.value = entry.mode ?? "next";
+  shuffle.value = entry.shuffle ? "1" : "";
+  renderSetSongs();
+  renderSetPool();
+  setBox.showModal();
+}
+$("#add-set").addEventListener("click", () => editSet({}));
+$("#set-cancel").addEventListener("click", () => setBox.close());
+
+setForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const { name, when, date, time, until, ending, mode: how, shuffle } = setForm.elements;
+  const body = { name: name.value, track_ids: setSongs, mode: how.value, shuffle: Boolean(shuffle.value) };
+  if (when.value !== "never") body.time = time.value;
+  if (when.value === "days") body.days = chosenDays(setForm);
+  if (when.value === "date") body.date = date.value;
+  if (when.value !== "never" && ending.value === "until") body.until = until.value;
+  try {
+    await api(setEntry.id ? "PUT" : "POST", `/api/sets${setEntry.id ? `/${setEntry.id}` : ""}`, body);
+    setBox.close();
+    toast("Set gespeichert");
+    loadSets();
+  } catch (error) {
+    setForm.querySelector(".error").textContent = error.message;
+  }
+});
+
+// --- Doppelte Lieder -------------------------------------------------------------------------
+
+const checkBox = $("#check");
+const KINDS = {
+  same: "Dieselbe Aufnahme.",
+  partly: "Klingt über längere Strecken gleich, zum Beispiel eine gekürzte Fassung. Hör am besten hinein.",
+  name: "Gleicher Name, aber andere Aufnahme, zum Beispiel live oder aus einem anderen Video. Hör am besten hinein.",
+};
+
+$("#start-check").addEventListener("click", async () => {
+  $("#start-check").disabled = true;
+  checkBox.hidden = false;
+  checkBox.replaceChildren(h("h1", {}, "Doppelte Lieder"), h("p", { className: "dim" }, "Wird geprüft …"));
+  await run(() => api("POST", "/api/check"));
+  await followCheck();
+  $("#start-check").disabled = false;
+});
+
+async function followCheck() {
+  for (;;) {
+    const status = await run(() => api("GET", "/api/check"));
+    if (!status || status.state === "error") {
+      checkBox.replaceChildren(h("h1", {}, "Doppelte Lieder"), h("p", { className: "error" }, "Die Prüfung ist fehlgeschlagen. Details stehen im Container-Log."));
+      return;
+    }
+    if (status.state === "done") {
+      renderCheck(status);
+      return;
+    }
+    if (status.total) {
+      checkBox.replaceChildren(h("h1", {}, "Doppelte Lieder"),
+        h("p", { className: "dim" }, `${status.done} von ${status.total} Titeln angehört. Beim ersten Mal dauert das ein paar Minuten, die Sendung läuft normal weiter.`),
+        h("progress", { max: status.total, value: status.done }));
+    }
+    await new Promise((resolve) => setTimeout(resolve, 700));
+  }
+}
+
+const refreshCheck = () => Promise.all([api("GET", "/api/check").then(renderCheck).catch(() => {}), loadTracks(), refreshLive()]);
+const titles = (n) => (n === 1 ? "1 Titel" : `${n} Titel`);
+
+/** Was mit einer Gruppe passieren soll: Jeder gelöschte Titel wird durch seinen Zwilling ersetzt. */
+function decision(group) {
+  const kept = group.tracks.filter((t) => t.keep);
+  const heir = (t) => (kept.find((k) => k.recording === t.recording) ?? kept[0]).id;
+  return {
+    keep: kept.map((t) => t.id),
+    drop: Object.fromEntries(group.tracks.filter((t) => !t.keep).map((t) => [t.id, heir(t)])),
+  };
+}
+
+function renderCheck({ groups, names, tracks: count }) {
+  const sure = groups.filter((g) => g.kind === "same");
+  const extra = sure.reduce((sum, g) => sum + g.tracks.filter((t) => !t.keep).length, 0);
+  checkBox.replaceChildren(
+    h("div", { className: "row" },
+      h("h1", {}, "Doppelte Lieder"),
+      sure.length > 1 && dangerButton(`Alle gleichen Aufnahmen aufräumen (${titles(extra)} löschen)`, `Wirklich ${titles(extra)} löschen?`, () =>
+        run(() => api("POST", "/api/check/resolve", sure.map(decision)), `${titles(extra)} gelöscht`).then(refreshCheck)),
+      h("button", { className: "close", onclick: () => (checkBox.hidden = true) }, "Schließen")),
+    h("p", { className: "dim" }, groups.length
+      ? "Der beste Titel ist jeweils zum Behalten vorgeschlagen. Gelöschte Titel werden in Sets, Sendeplan und Warteschlange durch den behaltenen ersetzt."
+      : `Nichts doppelt. ${titles(count)} verglichen.`),
+    ...groups.map(groupBox),
+    ...(names.length ? [
+      h("div", { className: "row" }, h("h2", {}, "Namen aufräumen"),
+        names.length > 1 && h("button", {
+          onclick: () => run(async () => {
+            for (const n of names) await rename(n);
+          }, `${names.length} Namen angepasst`).then(refreshCheck),
+        }, `Alle ${names.length} übernehmen`)),
+      h("ul", { className: "list" }, names.map(nameRow)),
+    ] : []),
+  );
+}
+
+const rename = (n) => api("PATCH", `/api/tracks/${n.id}`, { artist: n.artist, title: n.title });
+
+function nameRow(n) {
+  return h("li", {},
+    h("div", { className: "what" }, h("p", {}, fullTitle(n)), h("p", {}, `bisher „${n.old}“`)),
+    h("div", { className: "actions" },
+      h("button", { onclick: () => run(() => rename(n), "Name angepasst").then(refreshCheck) }, "Übernehmen"),
+      h("button", { onclick: () => run(() => api("POST", `/api/check/names/${n.id}/fine`)).then(refreshCheck) }, "So lassen")));
+}
+
+function groupBox(group) {
+  const footer = h("div", { className: "row" });
+  const best = group.tracks[0];
+  const names = new Set(group.tracks.map(fullTitle));
+  const showFooter = () => {
+    const { keep, drop } = decision(group.tracks.some((t) => t.keep) ? group : { tracks: [] });
+    const count = Object.keys(drop).length;
+    const resolve = (done) => run(() => api("POST", "/api/check/resolve", [{ keep, drop }]), done).then(refreshCheck);
+    footer.replaceChildren(
+      !keep.length ? h("p", { className: "error" }, "Mindestens ein Titel muss bleiben.")
+        : count ? dangerButton(`${titles(count)} löschen`, "Wirklich löschen?", () => resolve(`${titles(count)} gelöscht`))
+          : h("button", { onclick: () => resolve("Bleibt so und wird nicht mehr vorgeschlagen") }, "Alle behalten"));
+  };
+  const row = (t) => {
+    const li = h("li", { className: t.keep ? "" : "drop-it" },
+      h("label", { className: "rotation" },
+        h("input", {
+          type: "checkbox", checked: t.keep,
+          onchange: (e) => {
+            t.keep = e.target.checked;
+            li.classList.toggle("drop-it", !t.keep);
+            showFooter();
+          },
+        }), "Behalten"),
+      h("div", { className: "what" },
+        names.size > 1 && h("p", {}, fullTitle(t)),
+        h("p", { className: "facts" }, [
+          clock(t.length), t.format, t.youtube ? "von YouTube" : "hochgeladen",
+          t.play_count ? `lief ${t.play_count}-mal` : "lief noch nie", !t.enabled && "nicht in Rotation",
+          t.sets.length && `im Set ${t.sets.map((s) => `„${s}“`).join(", ")}`, t.spots && "mit eigener Ansage",
+        ].filter(Boolean).join(", "))),
+      h("div", { className: "actions" },
+        h("button", { onclick: (e) => togglePreview(t, e.currentTarget), "data-preview": t.id }, "Vorhören")));
+    return li;
+  };
+  showFooter();
+  return h("section", { className: "twins" },
+    h("h2", {}, names.size > 1 ? fullTitle(group.tracks.find((t) => t.artist) ?? best) : fullTitle(best)),
+    h("p", { className: "dim" }, KINDS[group.kind]),
+    h("ul", { className: "list" }, group.tracks.map(row)), footer);
+}
 
 const player = $("#preview");
 function togglePreview(track, button) {
@@ -605,7 +941,7 @@ function renderJobs() {
     box.replaceChildren(
       h("ul", { className: "list" }, all.map((j) =>
         h("li", {},
-          h("div", { className: "what" }, h("p", {}, j.label), j.error && h("p", { className: "error" }, j.error)),
+          h("div", { className: "what" }, h("p", {}, j.label), j.error && h("p", { className: "error" }, j.error), j.note && h("p", { className: "note" }, j.note)),
           isActive(j) && typeof j.progress === "number" && h("progress", { max: 100, value: j.progress }),
           j.state !== "error" && h("span", { className: j.state === "done" ? "ok" : "dim" }, STATE[j.state])))),
       all.some((j) => !isActive(j)) ? h("button", { onclick: clearJobs }, "Erledigte ausblenden") : "",

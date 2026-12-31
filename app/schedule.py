@@ -26,6 +26,26 @@ def next_run(row, after: float) -> float | None:
     return None
 
 
+def last_run(row, now: float) -> float | None:
+    """Der letzte Termin bis einschließlich `now`."""
+    if row["date"]:
+        at = _at(dt.date.fromisoformat(row["date"]), row["time"])
+        return at if at <= now else None
+    today = dt.datetime.fromtimestamp(now).date()
+    for offset in range(8):
+        day = today - dt.timedelta(days=offset)
+        if str(day.weekday()) in row["days"] and (at := _at(day, row["time"])) <= now:
+            return at
+    return None
+
+
+def end_of(start: float, until: str) -> float:
+    """Wann ein Zeitraum endet, der bei `start` beginnt; „bis 2:00“ kann am nächsten Tag liegen."""
+    day = dt.datetime.fromtimestamp(start).date()
+    end = _at(day, until)
+    return end if end > start else _at(day + dt.timedelta(days=1), until)
+
+
 def spots_before(con, song_id: int) -> list[int]:
     rows = con.execute(
         "SELECT track_id FROM schedules WHERE rule = 'before' AND before_id = ? ORDER BY id", (song_id,)

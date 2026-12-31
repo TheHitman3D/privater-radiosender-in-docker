@@ -18,7 +18,7 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Stre
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-from . import auth, certs, config, db, ingest, schedule, settings, wishes
+from . import auth, certs, check, config, db, ingest, schedule, sets, settings, wishes
 from .auth import User
 from .engine import LEAD, LISTENER_DELAY, Broadcaster, Engine, Mixer
 from .media import EXTENSIONS
@@ -44,6 +44,7 @@ async def lifespan(app: FastAPI):
         threading.Thread(target=ingest.update_ytdlp_forever, daemon=True, name="yt-dlp-update").start()
     app.state.throttle = auth.LoginThrottle()
     app.state.ingest = ingest.Ingest()
+    app.state.check = check.Check()
     app.state.broadcaster = Broadcaster()
     app.state.mixer = Mixer(Rotation())
     app.state.engine = Engine(app.state.mixer, asyncio.get_running_loop(), app.state.broadcaster)
@@ -84,7 +85,8 @@ def ingest_error(_: Request, e: ingest.IngestError):
 
 
 @app.exception_handler(wishes.WishError)
-def wish_error(_: Request, e: wishes.WishError):
+@app.exception_handler(check.CheckError)
+def conflict(_: Request, e: Exception):
     return Response(str(e), status_code=409, media_type="text/plain")
 
 
@@ -405,6 +407,35 @@ def clear_jobs(request: Request, user: AsDj):
     request.app.state.ingest.clear_finished(None if user.can("admin") else user.id)
 
 
+# --- Musikprüfung ----------------------------------------------------------------------------
+
+
+@app.post("/api/check", status_code=202)
+def start_check(request: Request, _: AsAdmin):
+    request.app.state.check.start()
+
+
+@app.get("/api/check")
+def check_status(request: Request, _: AsAdmin):
+    return request.app.state.check.status()
+
+
+class Decision(BaseModel):
+    keep: list[int] = Field(min_length=1)
+    drop: dict[int, int] = {}  # gelöschter Titel -> welcher ihn ersetzt
+
+
+@app.post("/api/check/resolve", status_code=204)
+def resolve_duplicates(body: Annotated[list[Decision], Field(max_length=5000)], _: AsAdmin):
+    for decision in body:
+        check.resolve(decision.keep, decision.drop)
+
+
+@app.post("/api/check/names/{track_id}/fine", status_code=204)
+def name_is_fine(track_id: int, _: AsAdmin):
+    check.name_is_fine(track_id)
+
+
 # --- Sendung ---------------------------------------------------------------------------------
 
 
@@ -421,6 +452,7 @@ def live(request: Request, user: AsDj):
     return {
         **station(),
         **on_air_json(request, LEAD),
+        "set": sets.on_air(),
         "queue": [dict(r) for r in queue],
         "listeners": len(listeners),
         "listener_names": sorted({x.name for x in listeners}) if user.can("admin") else [],
@@ -520,15 +552,40 @@ def play(mode: Literal["now", "over"], track_id: int, request: Request, _: AsAdm
 # --- Sendeplan -------------------------------------------------------------------------------
 
 
-class Plan(BaseModel):
-    """Entweder zu einer Uhrzeit (an Wochentagen oder an einem Datum) oder immer vor einem Lied."""
+ClockTime = Annotated[str, Field(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")]
+
+
+class Times(BaseModel):
+    """Eine Uhrzeit an Wochentagen oder an einem Datum."""
 
     model_config = ConfigDict(extra="forbid")
-    track_id: int
-    rule: Literal["time", "before"]
-    time: Annotated[str, Field(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")] | None = None
+    time: ClockTime | None = None
     days: list[Annotated[int, Field(ge=0, le=6)]] | None = None
     date: dt.date | None = None
+
+    def columns(self, until: str | None = None) -> dict:
+        """Prüft die Angaben und liefert die Spalten für die Datenbank."""
+        if not self.time:
+            raise HTTPException(422, "Bitte eine Uhrzeit angeben.")
+        row = {"time": self.time, "days": None, "date": None}
+        if self.date:
+            row["date"] = self.date.isoformat()
+            now = time.time()
+            begun = schedule.last_run(row, now)
+            if begun and not (until and schedule.end_of(begun, until) > now):
+                raise HTTPException(422, "Dieser Zeitpunkt ist schon vorbei.")
+        elif self.days:
+            row["days"] = "".join(str(d) for d in sorted(set(self.days)))
+        else:
+            raise HTTPException(422, "Bitte mindestens einen Wochentag oder ein Datum auswählen.")
+        return row
+
+
+class Plan(Times):
+    """Entweder zu einer Uhrzeit oder immer vor einem Lied."""
+
+    track_id: int
+    rule: Literal["time", "before"]
     mode: Literal["over", "now", "next"] = "over"
     before_id: int | None = None
 
@@ -543,18 +600,12 @@ class Plan(BaseModel):
             if kinds.get(self.before_id) != "music":
                 raise HTTPException(422, "Bitte das Lied auswählen, vor dem die Ansage laufen soll.")
             return row | {"before_id": self.before_id}
-        if not self.time:
-            raise HTTPException(422, "Bitte eine Uhrzeit angeben.")
-        row |= {"time": self.time, "mode": self.mode}
-        if self.date:
-            row["date"] = self.date.isoformat()
-            if not schedule.next_run(row, time.time()):
-                raise HTTPException(422, "Dieser Zeitpunkt ist schon vorbei.")
-        elif self.days:
-            row["days"] = "".join(str(d) for d in sorted(set(self.days)))
-        else:
-            raise HTTPException(422, "Bitte mindestens einen Wochentag oder ein Datum auswählen.")
-        return row
+        return row | self.columns() | {"mode": self.mode}
+
+
+def local_time(at: float | None) -> str | None:
+    """Als fertiger Text, denn es gilt die Zeitzone des Servers und nicht die des Browsers."""
+    return at and dt.datetime.fromtimestamp(at).isoformat(timespec="minutes")
 
 
 @app.get("/api/schedules")
@@ -569,10 +620,9 @@ def schedules(_: AsAdmin):
     entries = []
     for r in rows:
         upcoming = schedule.next_run(r, now) if r["rule"] == "time" else None
-        # Als fertiger Text, denn es gilt die Zeitzone des Servers und nicht die des Browsers.
-        local = upcoming and dt.datetime.fromtimestamp(upcoming).isoformat(timespec="minutes")
-        entries.append({**dict(r), "days": [int(d) for d in r["days"] or ""], "next_run": local})
-    return {"server_time": dt.datetime.fromtimestamp(now).isoformat(timespec="minutes"), "entries": entries}
+        days = [int(d) for d in r["days"] or ""]
+        entries.append({**dict(r), "days": days, "next_run": local_time(upcoming)})
+    return {"server_time": local_time(now), "entries": entries}
 
 
 @app.post("/api/schedules", status_code=201)
@@ -602,6 +652,73 @@ def edit_schedule(plan_id: int, body: Plan, _: AsAdmin):
 def delete_schedule(plan_id: int, _: AsAdmin):
     with db.connect() as con:
         con.execute("DELETE FROM schedules WHERE id = ?", (plan_id,))
+
+
+# --- Sets ------------------------------------------------------------------------------------
+
+
+class SetBody(Times):
+    """Lieder in fester Folge. Ohne Uhrzeit läuft das Set nur auf Knopfdruck."""
+
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=60)]
+    track_ids: list[int] = Field(max_length=2000)
+    until: ClockTime | None = None
+    mode: Literal["now", "next"] = "next"
+    shuffle: bool = False
+
+    def row(self) -> dict:
+        songs = set(self.track_ids)
+        if not songs:
+            raise HTTPException(422, "Bitte mindestens ein Lied auswählen.")
+        with db.connect() as con:
+            music = {r["id"] for r in con.execute("SELECT id FROM tracks WHERE kind = 'music'")}
+        if len(songs) < len(self.track_ids) or not songs <= music:
+            raise HTTPException(422, "Eines der Lieder gibt es nicht mehr. Bitte die Auswahl prüfen.")
+        row = {"name": self.name, "mode": self.mode, "shuffle": self.shuffle, "until": None}
+        if self.time or self.days or self.date:
+            return row | self.columns(self.until) | {"until": self.until}
+        return row | {"time": None, "days": None, "date": None}
+
+
+def gone() -> HTTPException:
+    return HTTPException(404, "Dieses Set gibt es nicht mehr.")
+
+
+@app.get("/api/sets")
+def list_sets(_: AsAdmin):
+    now = time.time()
+    entries = [
+        {**s, "days": [int(d) for d in s["days"] or ""], "next_run": local_time(s["next_run"])}
+        for s in sets.overview(now)
+    ]
+    return {"server_time": local_time(now), "entries": entries}
+
+
+@app.post("/api/sets", status_code=201)
+def add_set(body: SetBody, _: AsAdmin):
+    return {"id": sets.save(body.row(), body.track_ids, time.time())}
+
+
+@app.put("/api/sets/{set_id}", status_code=204)
+def edit_set(set_id: int, body: SetBody, _: AsAdmin):
+    if not sets.save(body.row(), body.track_ids, time.time(), set_id):
+        raise gone()
+
+
+@app.delete("/api/sets/{set_id}", status_code=204)
+def delete_set(set_id: int, _: AsAdmin):
+    sets.delete(set_id)
+
+
+@app.post("/api/sets/{set_id}/start", status_code=204)
+def start_set(set_id: int, _: AsAdmin):
+    if not sets.start(set_id, time.time()):
+        raise HTTPException(409, "In diesem Set sind keine Lieder mehr.")
+
+
+@app.post("/api/sets/{set_id}/stop", status_code=204)
+def stop_set(set_id: int, _: AsAdmin):
+    sets.stop(set_id)
 
 
 # --- Einstellungen und Zugänge -----------------------------------------------------------------

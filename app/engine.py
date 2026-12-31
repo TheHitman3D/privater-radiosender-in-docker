@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from . import config, settings
+from . import config, sets, settings
 from .media import SAFE_INPUT
 from .rotation import Item
 
@@ -235,12 +235,16 @@ class Mixer:
             self._announce()
 
     def _run_schedule(self) -> None:
-        """Startet geplante Ansagen, und zwar so viel früher, dass sie bei den Hörern pünktlich ankommen."""
+        """Startet Sets und Ansagen so viel früher, dass sie bei den Hörern pünktlich ankommen."""
         if self.clock() < self.next_schedule_check:
             return
         self.next_schedule_check = self.clock() + 0.5
         try:
-            due = self.rotation.scheduled(self.clock() + LISTENER_DELAY)
+            until = self.clock() + LISTENER_DELAY
+            due = self.rotation.scheduled(until)
+            if begins := sets.begin_due(until):
+                # Eine Ansage zur selben Zeit kommt zuerst, das Set schließt sich an.
+                self._open_set(at_once=begins == "now" and not any(mode == "now" for _, mode in due))
             cut = False
             for item, mode in due:
                 # Gesprochenes läuft nie gleichzeitig: Fällt es zusammen, kommt eins nach dem anderen.
@@ -257,6 +261,14 @@ class Mixer:
                     self.rotation.put_next(item.track_id)
         except Exception:
             log.exception("Sendeplan konnte nicht ausgeführt werden")
+
+    def _open_set(self, at_once: bool) -> None:
+        keep = self.rotation.make_room(self.upnext and self.upnext.item)
+        if self.upnext and not keep:
+            self.upnext.close()
+            self.upnext = None
+        if at_once and (item := self.rotation.open_set()):
+            self._go_live(Deck(item), CUT_SECONDS)
 
     def _speech_clash(self, deck: Deck) -> bool:
         """Ein Spot soll nicht starten, solange noch eine Ansage über der Musik läuft."""

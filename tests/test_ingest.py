@@ -5,7 +5,8 @@ import time
 import pytest
 
 from app import auth, config, db, ingest
-from app.ingest import Ingest, IngestError, split_title, title_from_filename, youtube_id
+from app.ingest import Ingest, IngestError, youtube_id
+from app.names import split_title, title_from_filename
 
 
 @pytest.fixture

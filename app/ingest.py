@@ -20,8 +20,9 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from . import config, db, settings
+from . import check, config, db, settings
 from .media import SAFE_INPUT
+from .names import split_title, title_from_filename
 
 log = logging.getLogger("radio.ingest")
 
@@ -43,6 +44,7 @@ class Job:
     state: str = "waiting"  # waiting, downloading, analysing, done, error
     progress: float | None = None
     error: str = ""
+    note: str = ""  # Hinweis auf ein doppeltes Lied
 
 
 def clock_text(seconds: float) -> str:
@@ -63,28 +65,6 @@ def check_length(seconds: float, kind: str) -> None:
 def check_disk() -> None:
     if shutil.disk_usage(config.DATA_DIR).free < config.MIN_FREE_DISK_MB * 1024 * 1024:
         raise IngestError("Auf dem Server ist kaum noch Speicherplatz frei. Bitte erst Titel löschen.")
-
-
-# --- Titel und Interpret ---------------------------------------------------------------------
-
-_NOISE = re.compile(
-    r"\s*[(\[][^()\[\]]*\b(official|offizielle[sr]?|video|audio|lyrics?|visuali[sz]er|hd|hq|4k|remaster(ed)?)\b"
-    r"[^()\[\]]*[)\]]",
-    re.IGNORECASE,
-)
-
-
-def split_title(text: str) -> tuple[str, str]:
-    """„Interpret - Titel (Official Video)“ -> (Interpret, Titel)"""
-    text = _NOISE.sub("", text).strip() or text.strip()
-    artist, sep, title = re.sub(r"\s+[–—-]\s+", "\0", text, count=1).partition("\0")
-    return (artist.strip(), title.strip()) if sep and title.strip() else ("", text)
-
-
-def title_from_filename(filename: str) -> tuple[str, str]:
-    stem = re.sub(r"\s+", " ", Path(filename).stem.replace("_", " ")).strip()
-    stem = re.sub(r"^\d{1,3}(\.\s*|\s+-\s+)", "", stem)  # Titelnummer wie „01 - “ oder „01. “
-    return split_title(stem or "Ohne Titel")
 
 
 # --- Analyse ---------------------------------------------------------------------------------
@@ -379,15 +359,18 @@ class Ingest:
         os.replace(path, target)
         try:
             with db.connect() as con:
-                con.execute(
+                track_id = con.execute(
                     "INSERT INTO tracks (kind, title, artist, file, source, duration, cue_in, cue_out, "
                     "gain_db, added_by, added_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (job.kind, title[:200], artist[:200], name, source, a.duration, a.cue_in, a.cue_out,
                      a.gain_db, job.user_id, time.time()),
-                )  # fmt: skip
+                ).lastrowid  # fmt: skip
         except Exception as e:
             target.unlink()
             if isinstance(e, sqlite3.IntegrityError) and "tracks.source" in str(e):
                 raise IngestError("Schon vorhanden.") from None
             raise
         job.label = f"{artist} – {title}" if artist else title
+        if job.kind == "music":
+            check.remember(track_id, target)
+            job.note = check.twin_note(track_id)

@@ -7,7 +7,7 @@ import time
 from collections import deque
 from dataclasses import dataclass
 
-from . import config, db, schedule, settings
+from . import config, db, schedule, sets, settings
 
 log = logging.getLogger("radio.rotation")
 
@@ -48,7 +48,7 @@ def get_item(track_id: int) -> Item | None:
 
 
 class Rotation:
-    """Reihenfolge: gewünschte Spots, fälliger Werbeblock, dann Musik (Wunschtitel vor Pool).
+    """Reihenfolge: gewünschte Spots, fälliger Werbeblock, dann Musik (Wunschtitel, laufendes Set, Pool).
 
     Vor der Musik läuft die für dieses Lied geplante Ansage, sonst eine fällige aus der Rotation.
     """
@@ -61,7 +61,9 @@ class Rotation:
         self.last_artist = ""
         self.pending: deque[int] = deque()  # gehört direkt hinter die laufende Ansage
         self.drawn: set[int] = set()  # aus dem Topf gezogen, aber noch nicht gelaufen
+        self.chosen: set[int] = set()  # letzte eigene Musikauswahl samt ihrer Ansagen, noch nicht gelaufen
         self.clockwork = schedule.Clockwork(clock())
+        sets.resume(clock())
 
     def next_item(self) -> Item | None:
         cfg = settings.load()
@@ -77,16 +79,24 @@ class Rotation:
                 return self._take_queued(con, queued)
             if ad := self._due_ad(con, cfg):
                 return ad
-            song = self._take_queued(con, queued) if queued else self._from_pool(con)
+            song = self._take_queued(con, queued) if queued else self._from_set(con) or self._from_pool(con)
             planned = schedule.spots_before(con, song.track_id) if song else []
+            self.chosen = {song.track_id, *planned} if song and not queued else set()
             if planned:
-                self.pending.extend([*planned[1:], song.track_id])
-                return self._item(con, planned[0])
+                return self._introduce(con, song, planned)
             if jingle := self._due_jingle(con, cfg):
                 if song:
                     self.pending.append(song.track_id)
                 return jingle
             return song
+
+    def _introduce(self, con, song: Item, planned: list[int]) -> Item | None:
+        self.pending.extend([*planned[1:], song.track_id])
+        return self._item(con, planned[0])
+
+    def _from_set(self, con) -> Item | None:
+        row = sets.pick(con, self.clock(), self.last_artist)
+        return _item(row) if row else None
 
     @staticmethod
     def _item(con, track_id: int) -> Item | None:
@@ -156,6 +166,8 @@ class Rotation:
             self.last_artist = item.artist
         elif item.kind == "jingle":
             self.songs_since_jingle = 0  # der Abstand zählt ab der letzten Ansage, egal wie sie kam
+        if item.track_id in self.chosen:
+            self.chosen = set()
         extra = item.track_id not in self.drawn  # von Hand oder nach Plan: zählt als Los dieser Runde
         self.drawn.discard(item.track_id)
         with db.connect() as con:
@@ -168,12 +180,35 @@ class Rotation:
                 "INSERT INTO plays (kind, title, artist, started_at) VALUES (?, ?, ?, ?)",
                 (item.kind, item.title, item.artist, now),
             )
+            if item.kind == "music":
+                sets.played(con, item.track_id)
             con.execute("DELETE FROM plays WHERE id <= (SELECT max(id) FROM plays) - 2000")
 
     def put_next(self, track_id: int) -> None:
         """Eine geplante Ansage läuft nach dem aktuellen Titel, also vor allen Wünschen."""
         with db.connect() as con:
             con.execute("INSERT INTO queue (track_id, planned) VALUES (?, 1)", (track_id,))
+
+    def make_room(self, upnext: Item | None) -> bool:
+        """Ein Set beginnt: Was der Zufall schon ausgesucht hat, entfällt samt der Ansage dafür.
+
+        Liefert, ob `upnext` trotzdem laufen soll, weil es gewünscht oder geplant ist.
+        """
+        self.pending = deque(i for i in self.pending if i not in self.chosen)
+        return upnext is not None and upnext.track_id not in self.chosen
+
+    def open_set(self) -> Item | None:
+        """Der Anfang des gerade begonnenen Sets, notfalls mit der Ansage, die zu dessen erstem Lied gehört."""
+        with db.connect() as con:
+            if not (song := self._from_set(con)):
+                return None
+            planned = schedule.spots_before(con, song.track_id)
+            if not planned:
+                return song
+            waiting, self.pending = self.pending, deque()
+            first = self._introduce(con, song, planned)
+            self.pending.extend(waiting)
+            return first
 
     def scheduled(self, until: float) -> list[tuple[Item, str]]:
         """Nach Plan bis zum Zeitpunkt `until` fällige Ansagen mit ihrer Abspielart."""

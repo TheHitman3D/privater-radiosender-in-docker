@@ -3,12 +3,11 @@
 Angenommen heißt: Das Lied kommt in die Warteschlange. Fehlt es im Pool, wird es vorher von YouTube geholt.
 """
 
-import re
 import time
-import unicodedata
 
 from . import db
-from .ingest import _NOISE, Ingest, youtube_id
+from .ingest import Ingest, youtube_id
+from .names import plain, same_artist
 
 MAX_OPEN = 5  # je Person
 KEEP_DAYS = 14
@@ -18,12 +17,6 @@ class WishError(Exception):
     """Fehler mit einer Meldung, die dem Benutzer gezeigt wird."""
 
 
-def _plain(text: str) -> str:
-    """„Beyoncé – Halo (Official Video)“ und „beyonce halo“ sollen als dasselbe Lied gelten."""
-    text = unicodedata.normalize("NFKD", _NOISE.sub("", text).casefold())
-    return re.sub(r"[\W_]+", " ", "".join(c for c in text if not unicodedata.combining(c))).strip()
-
-
 class _Pool:
     """Findet Lieder im Musikpool wieder."""
 
@@ -31,16 +24,14 @@ class _Pool:
         self.by_source, self.by_title = {}, {}
         for r in con.execute("SELECT id, title, artist, source FROM tracks WHERE kind = 'music'"):
             self.by_source[r["source"]] = r
-            self.by_title.setdefault(_plain(r["title"]), []).append(r)
+            self.by_title.setdefault(plain(r["title"]), []).append(r)
 
     def find(self, wish):
         if wish["video"] and (same := self.by_source.get(f"yt:{wish['video']}")):
             return same
-        artist = _plain(wish["artist"])
-        for r in self.by_title.get(_plain(wish["title"]), []):
-            theirs = _plain(r["artist"])
-            # „Queen“ passt auch zu „Queen, David Bowie“
-            if theirs and artist and (f" {artist} " in f" {theirs} " or f" {theirs} " in f" {artist} "):
+        artist = plain(wish["artist"])
+        for r in self.by_title.get(plain(wish["title"]), []):
+            if same_artist(artist, plain(r["artist"])):
                 return r
         return None
 

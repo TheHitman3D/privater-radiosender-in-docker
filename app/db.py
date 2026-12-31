@@ -70,6 +70,38 @@ CREATE TABLE IF NOT EXISTS schedules (
     mode TEXT CHECK (mode IN ('over', 'now', 'next')),
     before_id INTEGER REFERENCES tracks(id) ON DELETE CASCADE
 );
+-- Feste Auswahl an Liedern, die zu einer Uhrzeit statt des Zufallsprogramms läuft, siehe sets.py
+CREATE TABLE IF NOT EXISTS sets (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    time TEXT,      -- wie bei schedules; ohne Uhrzeit läuft das Set nur auf Knopfdruck
+    days TEXT,
+    date TEXT,
+    until TEXT,     -- HH:MM; ohne Ende läuft jedes Lied genau einmal
+    mode TEXT NOT NULL CHECK (mode IN ('now', 'next')),
+    shuffle INTEGER NOT NULL,
+    handled REAL,        -- letzter Termin, der schon gestartet oder ausgelassen wurde
+    running_since REAL,  -- NULL = läuft gerade nicht
+    ends_at REAL
+);
+CREATE TABLE IF NOT EXISTS set_tracks (
+    set_id INTEGER NOT NULL REFERENCES sets(id) ON DELETE CASCADE,
+    track_id INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+    position INTEGER NOT NULL,
+    done INTEGER NOT NULL DEFAULT 0,  -- im laufenden Durchgang schon gespielt
+    PRIMARY KEY (set_id, track_id)
+);
+-- Klang-Fingerabdrücke zum Erkennen doppelter Lieder
+CREATE TABLE IF NOT EXISTS fingerprints (
+    track_id INTEGER PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE,
+    data BLOB NOT NULL
+);
+-- Geprüft und für gut befunden: zwei Titel, die beide bleiben sollen, oder (a = b) ein Name, der so stimmt
+CREATE TABLE IF NOT EXISTS reviewed (
+    a INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+    b INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+    PRIMARY KEY (a, b)
+);
 CREATE TABLE IF NOT EXISTS wishes (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
