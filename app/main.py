@@ -5,6 +5,7 @@ import base64
 import datetime as dt
 import logging
 import re
+import shutil
 import sqlite3
 import threading
 import time
@@ -18,10 +19,9 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Stre
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-from . import auth, certs, check, config, db, ingest, lineup, schedule, sets, settings, wishes
+from . import auth, certs, check, config, db, ingest, lineup, media, schedule, sets, settings, wishes
 from .auth import User
 from .engine import LEAD, LISTENER_DELAY, Broadcaster, Engine, Mixer
-from .media import EXTENSIONS
 from .rotation import Rotation, get_item
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -317,13 +317,28 @@ def check_kind(user: User, kind: str) -> None:
 def tracks(user: AsDj):
     with db.connect() as con:
         rows = con.execute(
-            "SELECT t.id, t.kind, t.title, t.artist, t.cue_out - t.cue_in AS length, t.enabled, t.added_by, "
+            "SELECT t.id, t.kind, t.file, t.title, t.artist, t.cue_out - t.cue_in AS length, t.enabled, t.added_by, "
             "t.added_at, t.last_played, t.play_count, u.name AS added_by_name "
             "FROM tracks t LEFT JOIN users u ON u.id = t.added_by "
             "WHERE t.kind = 'music' OR ? ORDER BY t.added_at DESC",
             (user.can("admin"),),
         ).fetchall()
-    return [dict(r) for r in rows]
+    found = [dict(r) for r in rows]
+    for t in found:
+        t["size"] = media.size(t.pop("file"))
+    return found
+
+
+@app.get("/api/storage")
+def storage(_: AsDj):
+    """Speicherplatz in Bytes. Unter `reserve` freien Bytes nimmt das Radio nichts Neues mehr an."""
+    with db.connect() as con:
+        rows = con.execute("SELECT kind, file FROM tracks").fetchall()
+    used = {"music": 0, "spots": 0}
+    for r in rows:
+        used["music" if r["kind"] == "music" else "spots"] += media.size(r["file"])
+    disk = shutil.disk_usage(config.DATA_DIR)
+    return {**used, "free": disk.free, "total": disk.total, "reserve": config.MIN_FREE_DISK_MB * 1024 * 1024}
 
 
 class TrackPatch(BaseModel):
@@ -365,7 +380,7 @@ async def upload(request: Request, user: AsDj, filename: str, kind: Kind = "musi
     """Die Datei kommt als roher Request-Body, damit die Größengrenze schon beim Empfang greift."""
     check_kind(user, kind)
     suffix = Path(filename).suffix.lower()
-    if suffix not in EXTENSIONS:
+    if suffix not in media.EXTENSIONS:
         raise HTTPException(415, f"Das Format {suffix or 'ohne Endung'} wird nicht unterstützt.")
     ingest.check_disk()
     max_mb = settings.load().max_upload_mb

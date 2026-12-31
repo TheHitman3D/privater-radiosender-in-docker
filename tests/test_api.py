@@ -239,3 +239,19 @@ def test_every_design_is_complete(server, design):
     for file in {"cover.png", "preview.png", *re.findall(r"url\(([^)]+)\)", css)}:
         assert server.get(f"/static/designs/{design}/{file}").status_code == 200, file
     assert f' {design}: "' in (STATIC / "admin.js").read_text()  # steht zur Auswahl
+
+
+def test_storage_per_song_and_in_total(login, add_track):
+    admin, dj, oma = login("admin"), login("dj"), login("oma")
+    song, spot = add_track(real=True, seconds=2), add_track("ad", real=True, seconds=1)
+    gone = add_track()  # die Datei fehlt
+    files = {int(p.stem): p.stat().st_size for p in config.MEDIA_DIR.iterdir()}
+    sizes = {t["id"]: t["size"] for t in admin.get("/api/tracks").json()}
+    assert sizes == {song: files[1], spot: files[2], gone: 0} and files[1] > files[2] > 0
+    s = dj.get("/api/storage").json()
+    assert (s["music"], s["spots"]) == (files[1], files[2])
+    assert 0 < s["free"] < s["total"] and s["reserve"] == config.MIN_FREE_DISK_MB * 1024 * 1024
+    assert "file" not in admin.get("/api/tracks").json()[0]
+    admin.delete(f"/api/tracks/{song}")
+    assert dj.get("/api/storage").json()["music"] == 0
+    assert oma.get("/api/storage").status_code == 403

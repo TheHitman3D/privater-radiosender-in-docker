@@ -57,6 +57,16 @@ const ago = (time) => {
 };
 
 const fullTitle = (t) => (t.artist ? `${t.artist} – ${t.title}` : t.title);
+/** Speicherplatz wie „4,2 MB“ */
+function bytes(n) {
+  const units = ["KB", "MB", "GB", "TB"];
+  let value = n / 1024;
+  while (value >= 1000 && units.length > 1) {
+    value /= 1024;
+    units.shift();
+  }
+  return `${value.toLocaleString("de", { maximumFractionDigits: value < 10 ? 1 : 0 })} ${units[0]}`;
+}
 const length = (seconds) => (seconds >= 3600 ? `${clock(seconds)} Std.` : `${clock(seconds)} Min.`);
 
 function dialog(id, values = {}) {
@@ -329,6 +339,7 @@ let visible = PAGE;
 async function loadTracks() {
   tracks = (await run(() => api("GET", "/api/tracks"))) ?? tracks;
   renderTracks();
+  loadStorage();
   if (isAdmin) {
     loadPlans();
     loadSets();
@@ -349,9 +360,13 @@ function findMusic(text) {
 }
 const byName = (a, b) => fullTitle(a).localeCompare(fullTitle(b), "de");
 
+const SORT = { new: null, size: (a, b) => b.size - a.size, name: byName }; // vom Server kommen die neuesten zuerst
+
 function renderTracks() {
   const music = findMusic("");
   const found = findMusic($("#search").value);
+  const order = SORT[$("#sort").value];
+  if (order) found.sort(order);
   const total = music.filter((t) => t.enabled).reduce((sum, t) => sum + t.length, 0);
   $("#pool-size").textContent = `${music.length} Titel, ${length(total)} in Rotation`;
   const empty = $("#search").value.trim() ? "Kein Treffer." : "Noch keine Musik. Lade oben die ersten Titel hoch, dann geht der Sender los.";
@@ -360,14 +375,45 @@ function renderTracks() {
   );
   $("#more").hidden = found.length <= visible;
 }
-$("#search").addEventListener("input", () => {
-  visible = PAGE;
-  renderTracks();
-});
+for (const field of ["#search", "#sort"]) {
+  $(field).addEventListener("input", () => {
+    visible = PAGE;
+    renderTracks();
+  });
+}
 $("#more").addEventListener("click", () => {
   visible += PAGE;
   renderTracks();
 });
+
+async function loadStorage() {
+  const s = await api("GET", "/api/storage").catch(() => null);
+  if (!s) return;
+  const parts = [
+    ["music", "Lieder", s.music],
+    ["spots", "Ansagen und Werbung", s.spots],
+    ["other", "Anderes auf dem Server", Math.max(0, s.total - s.free - s.music - s.spots)],
+    ["free", "Frei", s.free],
+  ];
+  const songs = tracks.filter((t) => t.kind === "music" && t.size).length;
+  const more = songs && Math.floor((s.free - s.reserve) / (s.music / songs));
+  const full = s.free < s.reserve;
+  $("#storage").replaceChildren(
+    h("div", { className: "row" },
+      h("h2", {}, "Speicherplatz"),
+      full
+        ? h("p", { className: "error" }, `Zu wenig Platz: Neue Titel sind erst wieder möglich, wenn mindestens ${bytes(s.reserve)} frei sind.`)
+        : more > 0 && h("p", { className: "dim" }, `Noch Platz für etwa ${Number(more.toPrecision(2)).toLocaleString("de")} Lieder`)),
+    h("div", { className: "bar", "aria-hidden": "true" }, parts.filter(([, , size]) => size).map(([id, name, size]) => {
+      const part = h("span", { className: id, title: `${name}: ${bytes(size)}` });
+      part.style.flexGrow = size / s.total;
+      return part;
+    })),
+    h("ul", { className: "legend" }, parts.map(([id, name, size]) =>
+      h("li", {}, h("i", { className: id }), `${name} `, h("strong", {}, bytes(size))))),
+  );
+  $("#storage").hidden = false;
+}
 
 function trackRow(t) {
   const mine = isAdmin || (t.kind === "music" && t.added_by === me.id);
@@ -376,7 +422,7 @@ function trackRow(t) {
     h("div", { className: t.enabled ? "what" : "what off" },
       h("p", {}, fullTitle(t)),
       h("p", {}, [t.last_played ? `lief ${ago(t.last_played)}` : "noch nie gelaufen", t.kind !== "music" && t.play_count > 0 && `insgesamt ${t.play_count}-mal`, t.added_by_name && `von ${t.added_by_name}`].filter(Boolean).join(", "))),
-    h("span", { className: "time" }, clock(t.length)),
+    h("div", { className: "time" }, h("p", {}, clock(t.length)), h("p", {}, bytes(t.size))),
     mine && h("label", { className: "rotation" },
       h("input", { type: "checkbox", checked: Boolean(t.enabled), onchange: (e) => patch({ enabled: e.target.checked }) }),
       "in Rotation"),
@@ -825,7 +871,7 @@ function groupBox(group) {
       h("div", { className: "what" },
         names.size > 1 && h("p", {}, fullTitle(t)),
         h("p", { className: "facts" }, [
-          clock(t.length), t.format, t.youtube ? "von YouTube" : "hochgeladen",
+          clock(t.length), bytes(t.size), t.format, t.youtube ? "von YouTube" : "hochgeladen",
           t.play_count ? `lief ${t.play_count}-mal` : "lief noch nie", !t.enabled && "nicht in Rotation",
           t.sets.length && `im Set ${t.sets.map((s) => `„${s}“`).join(", ")}`, t.spots && "mit eigener Ansage",
         ].filter(Boolean).join(", "))),

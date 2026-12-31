@@ -10,7 +10,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import config, db, fingerprint, names
+from . import config, db, fingerprint, media, names
 
 log = logging.getLogger("radio.check")
 
@@ -116,10 +116,7 @@ def _facts(con) -> dict[int, dict]:
     """Alles, was man wissen muss, um zwischen doppelten Titeln zu wählen."""
     tracks = {}
     for t in con.execute("SELECT * FROM tracks WHERE kind = 'music'"):
-        try:
-            size = (config.MEDIA_DIR / t["file"]).stat().st_size
-        except OSError:
-            size = 0
+        size = media.size(t["file"])
         kbit = round(size * 8 / 1000 / max(t["duration"], 1))
         suffix = Path(t["file"]).suffix.lower()
         name, worth = FORMATS.get(suffix, (suffix[1:].upper(), 1))
@@ -127,6 +124,7 @@ def _facts(con) -> dict[int, dict]:
             "id": t["id"], "title": t["title"], "artist": t["artist"], "length": t["cue_out"] - t["cue_in"],
             "format": f"{name}, {kbit} kbit/s", "quality": min(kbit * worth, 400), "enabled": bool(t["enabled"]),
             "youtube": t["source"].startswith("yt:"), "play_count": t["play_count"], "sets": [], "spots": 0,
+            "size": size,
         }  # fmt: skip
     for r in con.execute("SELECT st.track_id, s.name FROM set_tracks st JOIN sets s ON s.id = st.set_id"):
         tracks[r["track_id"]]["sets"].append(r["name"])

@@ -73,11 +73,19 @@
       </div>
       <div class="jobs"></div>
       <div id="check" class="check" hidden></div>
+      <div id="storage" class="storage" hidden></div>
       <div class="row">
         <h1>Musikpool</h1>
         <p class="dim" id="pool-size"></p>
         <button id="start-check" data-role="admin" hidden>Doppelte Lieder suchen</button>
-        <input type="search" id="search" placeholder="Titel oder Interpret suchen" aria-label="Musikpool durchsuchen">
+        <div class="row find">
+          <select id="sort" aria-label="Reihenfolge">
+            <option value="new">Neueste zuerst</option>
+            <option value="size">Größte zuerst</option>
+            <option value="name">Nach Name</option>
+          </select>
+          <input type="search" id="search" placeholder="Titel oder Interpret suchen" aria-label="Musikpool durchsuchen">
+        </div>
       </div>
       <ul class="list" id="tracks"></ul>
       <button id="more" hidden>Weitere anzeigen</button>
