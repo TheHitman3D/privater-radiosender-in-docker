@@ -27,6 +27,7 @@ Sobald der erste Titel hochgeladen ist, geht der Sender los.
 | **Klang** | Alle Titel werden auf gleiche Lautheit gebracht (−16 LUFS), Stille am Anfang und Ende entfällt, Musik wird überblendet. |
 | **Liedwünsche** | Auf der Hörerseite Interpret und Titel angeben, auf Wunsch mit YouTube-Link. Der Admin nimmt unter *Sendung* an oder lehnt ab. Angenommene Lieder laufen als Nächstes. Fehlt das Lied im Pool, wird es von YouTube geholt, ohne Link wählt der Admin aus den Suchtreffern. |
 | **Einladen per Link** | Unter *Zugänge* einen Link für eine Person erstellen. Er funktioniert einmal, schaltet genau ein Gerät ohne Passwort frei und verfällt ungenutzt nach 7 Tagen. Jedes weitere Gerät braucht einen neuen Link, verlorene Geräte lassen sich einzeln sperren. |
+| **Designs** | Fünf Designs für Hörerseite und Anmeldung, umschaltbar unter *Einstellungen*: Magisches Auge, Kofferradio, Kassette, Plattencover, Anzeigetafel. Das passende Bild erscheint auch auf Sperrbildschirm und Autodisplay. |
 | **Rollen** | *Hören*: Radio und Liedwünsche. *DJ*: zusätzlich Musik hochladen und einreihen. *Admin*: alles. |
 | **Andere Geräte** | Jedes Konto mit Passwort hat eine eigene Stream-Adresse für VLC, Sonos oder Internetradios (auf der Hörerseite unten). Ein neues Passwort macht sie ungültig. |
 
@@ -148,6 +149,7 @@ python -m venv .venv && .venv/bin/pip install -r requirements-dev.txt   # ffmpeg
 | `app/rotation.py` | entscheidet, was als Nächstes läuft |
 | `app/schedule.py` | Sendeplan: Uhrzeiten und „vor einem Lied“ |
 | `app/wishes.py` | Liedwünsche |
+| `app/static/designs/` | Designs, je ein Ordner mit `style.css`, `cover.png` und `preview.png`. Ein neues kommt zusätzlich in `Design` (`app/settings.py`) und `DESIGNS` (`admin.js`). |
 | `app/ingest.py` | Uploads und YouTube prüfen und einmessen |
 | `app/main.py` | Seiten und API |
 | `app/auth.py`, `app/certs.py` | Konten, Sitzungen, Einmal-Links, Zertifikate |

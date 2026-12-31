@@ -1,0 +1,27 @@
+/* Magisches Auge: die Abstimmröhre aus alten Röhrenradios. Farben und Schriften stehen in common.css.
+   --shadow ist der halbe Öffnungswinkel der dunklen Sektoren: aus = weit offen, starker Ton = fast zu. */
+.play {
+  --shadow: 44deg; --lamp: .3;
+  width: clamp(11rem, 25vw, 17rem); aspect-ratio: 1; border-radius: 50%;
+  background: #050a08; box-shadow: 0 0 0 1px var(--glass-line), 0 0 0 .7rem #101b16, 0 0 0 calc(.7rem + 1px) var(--glass-line);
+}
+.play:focus-visible { outline-offset: 1rem; }
+.play .face {
+  inset: 5%; border-radius: 50%; opacity: var(--lamp); transition: opacity .6s;
+  background:
+    radial-gradient(circle, transparent 0 32%, rgb(255 255 255 / .18) 40%, transparent 66%),
+    conic-gradient(
+      var(--phosphor) calc(90deg - var(--shadow)), #0f3d29 calc(90deg - var(--shadow) + 1.5deg) calc(90deg + var(--shadow) - 1.5deg),
+      var(--phosphor) calc(90deg + var(--shadow)) calc(270deg - var(--shadow)), #0f3d29 calc(270deg - var(--shadow) + 1.5deg) calc(270deg + var(--shadow) - 1.5deg),
+      var(--phosphor) calc(270deg + var(--shadow)));
+}
+.play:hover .face { opacity: calc(var(--lamp) + .2); }
+.play .cap { inset: 31%; border-radius: 50%; background: #050a08; box-shadow: 0 0 1.2rem #050a08; }
+.play.on { --shadow: calc(40deg - 36deg * var(--level, .72)); --lamp: 1; }
+.play.on::after { content: ""; position: absolute; inset: 0; border-radius: 50%; box-shadow: 0 0 5rem rgb(125 251 176 / .22); pointer-events: none; }
+.play.tuning .face { animation: tuning 1.4s ease-in-out infinite alternate; }
+@keyframes tuning { from { opacity: .3; } to { opacity: .75; } }
+
+@media (max-width: 44rem) {
+  .play { width: 13rem; }
+}

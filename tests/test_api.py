@@ -1,11 +1,13 @@
 import base64
+import re
 import time
 
+import pytest
 from conftest import PW
 from cryptography.hazmat.primitives.serialization import pkcs12
 
-from app import config, db
-from app.main import app
+from app import config, db, settings
+from app.main import STATIC, app
 
 
 def wait_done(client):
@@ -213,3 +215,27 @@ def test_schedule_api(login, add_track):
     assert len(admin.get("/api/schedules").json()["entries"]) == 1
     assert admin.delete(f"/api/schedules/{plan}").status_code == 204
     assert admin.get("/api/schedules").json()["entries"] == []
+
+
+def test_design_can_be_chosen_and_previewed(login, server):
+    admin = login("admin")
+    assert "/designs/auge/style.css" in server.get("/login").text
+    cfg = admin.get("/api/settings").json()
+    assert admin.put("/api/settings", json={**cfg, "design": "../../etc"}).status_code == 422
+    assert admin.put("/api/settings", json={**cfg, "design": "kassette"}).status_code == 200
+    for path in ("/", "/login", "/einladung"):
+        text = admin.get(path).text
+        assert "/designs/kassette/style.css" in text and "/designs/auge/" not in text
+    # Vorschau ändert nichts, unbekannte Namen zählen nicht
+    assert "/designs/anzeigetafel/" in admin.get("/?design=anzeigetafel").text
+    for bad in ("quatsch", '"><script>'):
+        text = admin.get("/", params={"design": bad}).text
+        assert "/designs/kassette/" in text and "quatsch" not in text and '"><script>' not in text
+
+
+@pytest.mark.parametrize("design", settings.DESIGNS)
+def test_every_design_is_complete(server, design):
+    css = server.get(f"/static/designs/{design}/style.css").text
+    for file in {"cover.png", "preview.png", *re.findall(r"url\(([^)]+)\)", css)}:
+        assert server.get(f"/static/designs/{design}/{file}").status_code == 200, file
+    assert f' {design}: "' in (STATIC / "admin.js").read_text()  # steht zur Auswahl

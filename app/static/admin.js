@@ -635,6 +635,18 @@ async function refreshJobs() {
 
 // --- Einstellungen ---------------------------------------------------------------------------
 
+const DESIGNS = {
+  auge: "Magisches Auge", kofferradio: "Kofferradio", kassette: "Kassette",
+  plattencover: "Plattencover", anzeigetafel: "Anzeigetafel",
+};
+$("#designs").append(...Object.entries(DESIGNS).map(([id, name]) =>
+  h("div", {},
+    h("label", {},
+      h("input", { type: "radio", name: "design", value: id, className: "sr" }),
+      h("img", { src: `/static/designs/${id}/preview.png`, alt: "", width: 480, height: 304, loading: "lazy" }),
+      h("span", {}, name)),
+    h("a", { href: `/?design=${id}`, target: "_blank", "aria-label": `${name} ansehen` }, "Ansehen"))));
+
 function showSettings() {
   $("#music-limits").textContent = `Höchstens ${length(cfg.max_music_seconds)} und ${cfg.max_upload_mb} MB pro Titel`;
   for (const el of document.querySelectorAll(".spot-limits")) {
@@ -647,14 +659,15 @@ function showSettings() {
     ? `Alle ${cfg.ads_every_minutes} Minuten läuft ein Block mit bis zu ${cfg.ads_per_block} Spots aus der Rotation.`
     : "Werbung läuft zurzeit nur auf Knopfdruck.";
   for (const input of $("#settings").querySelectorAll("input")) {
-    input.value = input.dataset.factor ? cfg[input.name] / input.dataset.factor : cfg[input.name];
+    if (input.type === "radio") input.checked = input.value === cfg[input.name];
+    else input.value = input.dataset.factor ? cfg[input.name] / input.dataset.factor : cfg[input.name];
   }
 }
 
 $("#settings").addEventListener("submit", async (event) => {
   event.preventDefault();
   const values = {};
-  for (const input of event.target.querySelectorAll("input")) {
+  for (const input of event.target.querySelectorAll("input:not([type=radio]), input:checked")) {
     values[input.name] = input.type === "number" ? input.valueAsNumber * (input.dataset.factor ?? 1) : input.value;
   }
   const saved = await run(() => api("PUT", "/api/settings", values), "Einstellungen gespeichert");

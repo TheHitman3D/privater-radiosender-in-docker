@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Annotated, Literal
 
 from fastapi import Body, Depends, FastAPI, HTTPException, Request, Response
-from fastapi.responses import FileResponse, RedirectResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
@@ -189,25 +189,34 @@ def page(name: str) -> FileResponse:
     return FileResponse(STATIC / name, headers={"Cache-Control": "no-cache"})
 
 
+def styled_page(name: str, request: Request) -> HTMLResponse:
+    """Setzt das eingestellte Design ein. Mit ?design=… lässt sich jedes vorab ansehen."""
+    design = request.query_params.get("design")
+    if design not in settings.DESIGNS:
+        design = settings.load().design
+    html = (STATIC / name).read_text("utf-8").replace("/designs/auge/", f"/designs/{design}/")
+    return HTMLResponse(html, headers={"Cache-Control": "no-cache"})
+
+
 @app.get("/")
 def listen_page(request: Request):
     user = find_user(request)
     if not user:
         return RedirectResponse("/login", 303)
-    response = page("listen.html")
+    response = styled_page("listen.html", request)
     if user.via == "link":
         set_session(request, response, request.cookies[COOKIE], config.DEVICE_DAYS)
     return response
 
 
 @app.get("/einladung")
-def invite_page():
-    return page("invite.html")
+def invite_page(request: Request):
+    return styled_page("invite.html", request)
 
 
 @app.get("/login")
-def login_page():
-    return page("login.html")
+def login_page(request: Request):
+    return styled_page("login.html", request)
 
 
 @app.get("/admin")

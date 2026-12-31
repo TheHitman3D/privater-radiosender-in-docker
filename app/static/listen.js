@@ -1,7 +1,7 @@
 import { $, api, clock, h, KIND } from "./common.js";
 
 const audio = $("#audio");
-const eye = $("#eye");
+const play = $("#play");
 // off:     ausgeschaltet, keine Verbindung
 // on:      läuft; bricht die Verbindung ab, wird sie automatisch neu aufgebaut
 // standby: von außen angehalten (Auto, Sperrbildschirm, Anruf). Die Tonquelle bleibt gesetzt, denn nur
@@ -15,7 +15,7 @@ let onAir = null;
 
 function connect() {
   clearTimeout(retryTimer);
-  eye.classList.add("tuning");
+  play.classList.add("tuning");
   // Die Zeit in der Adresse verhindert, dass der Browser alten Ton aus dem Zwischenspeicher spielt.
   audio.src = `/stream.mp3?t=${Date.now()}`;
   audio.play().catch((error) => {
@@ -60,19 +60,19 @@ function turnOff() {
 
 function showPower() {
   const on = power === "on";
-  eye.classList.toggle("on", on);
-  if (!on) eye.classList.remove("tuning");
-  eye.setAttribute("aria-pressed", on);
-  eye.setAttribute("aria-label", on ? "Radio ausschalten" : "Radio einschalten");
-  $("#eye-icon").setAttribute("d", on ? "M7 7h10v10H7z" : "M8 5v14l11-7z");
+  play.classList.toggle("on", on);
+  if (!on) play.classList.remove("tuning");
+  play.setAttribute("aria-pressed", on);
+  play.setAttribute("aria-label", on ? "Radio ausschalten" : "Radio einschalten");
+  $("#play-icon").setAttribute("d", on ? "M7 7h10v10H7z" : "M8 5v14l11-7z");
 }
 
-eye.addEventListener("click", () => (power === "on" ? turnOff() : turnOn()));
+play.addEventListener("click", () => (power === "on" ? turnOff() : turnOn()));
 
 audio.addEventListener("playing", () => {
   clearTimeout(retryTimer);
   retry = 0;
-  eye.classList.remove("tuning");
+  play.classList.remove("tuning");
   $("#hint").textContent = "";
 });
 audio.addEventListener("waiting", () => {
@@ -103,10 +103,10 @@ if (audio.volume !== 0.5) {
   apply();
 }
 
-// --- Magisches Auge --------------------------------------------------------------------------
+// --- Pegel -----------------------------------------------------------------------------------
 
 // Der Pegel wird an einer Kopie des Signals gemessen. Wo der Browser das nicht kann (Safari),
-// leuchtet das Auge ruhig. Auf Handys und Tablets entfällt die Messung: Dort läuft das Radio meist im
+// steht die Anzeige ruhig. Auf Handys und Tablets entfällt die Messung: Dort läuft das Radio meist im
 // Hintergrund, und die Wiedergabe soll sich für das System wie bei jedem anderen Sender verhalten.
 let meter;
 function startMeter() {
@@ -128,13 +128,13 @@ function startMeter() {
   const draw = () => {
     requestAnimationFrame(draw);
     if (power !== "on") {
-      eye.style.removeProperty("--shadow");
+      play.style.removeProperty("--level");
       return;
     }
     analyser.getFloatTimeDomainData(samples);
     const rms = Math.sqrt(samples.reduce((sum, x) => sum + x * x, 0) / samples.length);
     level = Math.max(Math.min(1, (rms / (audio.volume || 1)) * 3.2), level * 0.92);
-    eye.style.setProperty("--shadow", `${40 - 36 * level}deg`);
+    play.style.setProperty("--level", level.toFixed(3));
   };
   draw();
 }
@@ -145,6 +145,7 @@ function drawScale(length) {
   const scale = $("#scale");
   const step = length > 1200 ? 60 : length > 90 ? 10 : 5;
   const major = length > 1200 ? 300 : length > 90 ? 60 : 15;
+  const pixels = $("#dial").clientWidth / length; // je Sekunde; hält Abstand zur Endzeit am rechten Rand
   scale.setAttribute("viewBox", `0 0 ${length} 24`);
   scale.replaceChildren();
   const marks = [];
@@ -154,7 +155,7 @@ function drawScale(length) {
     for (const [k, v] of Object.entries({ x1: t, x2: t, y1: 0, y2: big ? 24 : 12 })) line.setAttribute(k, v);
     if (big) line.setAttribute("class", "minute");
     scale.append(line);
-    if (big && (t === 0 || length - t > length * 0.09)) marks.push([t, clock(t)]);
+    if (big && (t === 0 || (length - t) * pixels > 75)) marks.push([t, clock(t)]);
   }
   marks.push([length, clock(length)]);
   $("#marks").replaceChildren(
@@ -168,6 +169,13 @@ function moveNeedle(animate = true) {
   const needle = $("#needle");
   needle.style.transition = animate ? "" : "none";
   needle.style.transform = `translateX(${(position / onAir.length) * 100}%)`;
+  document.body.style.setProperty("--progress", (position / onAir.length).toFixed(4));
+}
+
+/** Uhrzeit für Designs mit Zeigern, in Sekunden seit Mitternacht. */
+function tellTime() {
+  const now = new Date();
+  document.body.style.setProperty("--now", now.getHours() * 3600 + now.getMinutes() * 60 + now.getSeconds());
 }
 
 let shown = "";
@@ -183,7 +191,10 @@ async function refresh() {
   if (key !== shown) {
     shown = key;
     const spot = overlay ?? (track?.kind === "music" ? null : track);
-    $("#title").textContent = spot ? KIND[spot.kind] : (track?.title ?? "Sendepause");
+    // Ein neues Element statt nur neuem Text: So können Designs den Wechsel animieren.
+    const title = spot ? KIND[spot.kind] : (track?.title ?? "Sendepause");
+    $("#title").replaceChildren(h("span", {}, title));
+    $("#title").classList.toggle("long", title.length > 26);
     $("#artist").textContent = spot ? spot.title : (track?.artist ?? "Es ist noch keine Musik im Programm.");
     $("#dial").classList.toggle("idle", !track);
     document.title = track && !spot ? `${track.title} – ${now.name}` : now.name;
@@ -196,7 +207,7 @@ async function refresh() {
         title: $("#title").textContent,
         artist: $("#artist").textContent,
         album: now.name,
-        artwork: [{ src: "/static/cover.png", sizes: "512x512", type: "image/png" }],
+        artwork: [{ src: $("link[rel=apple-touch-icon]").href, sizes: "512x512", type: "image/png" }],
       });
     }
   }
@@ -277,4 +288,9 @@ refresh();
 loadWishes();
 setInterval(refresh, 4000);
 setInterval(loadWishes, 15000);
-setInterval(moveNeedle, 1000);
+tellTime();
+setInterval(() => {
+  moveNeedle();
+  tellTime();
+}, 1000);
+$("meta[name=theme-color]").content = getComputedStyle(document.body).backgroundColor;

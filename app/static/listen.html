@@ -7,7 +7,9 @@
   <title>Radio</title>
   <link rel="icon" href="/static/icon.svg">
   <link rel="stylesheet" href="/static/common.css">
+  <link rel="apple-touch-icon" href="/static/designs/auge/cover.png">
   <link rel="stylesheet" href="/static/listen.css">
+  <link rel="stylesheet" href="/static/designs/auge/style.css">
   <script type="module" src="/static/listen.js"></script>
 </head>
 <body class="glass listen">
@@ -24,14 +26,14 @@
 
   <main>
     <div class="set">
-      <button class="eye" id="eye" aria-pressed="false" aria-label="Radio einschalten">
-        <span class="phosphor"></span>
-        <span class="cap"><svg viewBox="0 0 24 24" aria-hidden="true"><path id="eye-icon" d="M8 5v14l11-7z"/></svg></span>
+      <button class="play" id="play" aria-pressed="false" aria-label="Radio einschalten">
+        <span class="face"></span>
+        <span class="cap"><svg viewBox="0 0 24 24" aria-hidden="true"><path id="play-icon" d="M8 5v14l11-7z"/></svg></span>
       </button>
       <div class="now" aria-live="polite">
         <h1 id="title">&nbsp;</h1>
         <p id="artist"></p>
-        <p class="hint" id="hint">Zum Einschalten auf das grüne Auge drücken</p>
+        <p class="hint" id="hint">Zum Einschalten auf Play drücken</p>
       </div>
     </div>
 

@@ -122,6 +122,15 @@ main > section > h1:not(:first-child) { margin-top: 2.5rem; }
 .settings fieldset { width: 100%; border: 0; border-top: 1px solid var(--line); padding: 0; margin: 0; display: grid; gap: .85rem; }
 .settings legend { font: 600 1.5rem/1.2 var(--display); padding: 0 1rem .35rem 0; }
 .settings label { display: grid; grid-template-columns: 16rem 1fr; align-items: center; gap: .35rem 1rem; }
+.settings .designs { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(11.5rem, 45%), 1fr)); gap: 1.25rem 1rem; }
+.designs > div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 .5rem; }
+.settings .designs label { display: grid; grid-template-columns: 1fr; flex: 1 1 100%; gap: .35rem; cursor: pointer; position: relative; }
+.designs img { width: 100%; height: auto; display: block; border-radius: 6px; box-shadow: 0 0 0 1px var(--line); }
+.designs label:hover img { box-shadow: 0 0 0 2px #8b988f; }
+.designs input:checked + img { box-shadow: 0 0 0 4px var(--green); }
+.designs input:focus-visible + img { outline: 3px solid var(--ink); outline-offset: 5px; }
+.designs input:checked ~ span { font-weight: 600; }
+.designs a { font-size: .9375rem; }
 .unit { display: flex; align-items: center; gap: .6rem; }
 .unit input { width: 6rem; }
 .roles { margin: .5rem 0 1rem; }

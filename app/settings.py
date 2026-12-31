@@ -1,10 +1,15 @@
 """Zur Laufzeit änderbare Einstellungen."""
 
 import json
+from typing import Literal, get_args
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from . import db
+
+# Je Design ein Ordner unter static/designs mit style.css, cover.png und preview.png
+Design = Literal["auge", "kofferradio", "kassette", "plattencover", "anzeigetafel"]
+DESIGNS = get_args(Design)
 
 
 class Settings(BaseModel):
@@ -12,6 +17,7 @@ class Settings(BaseModel):
 
     station_name: str = Field("Privatradio", min_length=1, max_length=40)
     tagline: str = Field("", max_length=120)
+    design: Design = "auge"
 
     # Grenzen für neue Titel
     max_music_seconds: int = Field(600, ge=30, le=6 * 3600)

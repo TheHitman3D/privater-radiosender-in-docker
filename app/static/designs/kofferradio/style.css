@@ -1,0 +1,65 @@
+/* Kofferradio: helles Gehäuse, Lochraster vor dem Lautsprecher, ein großes Einstellrad.
+   Der orange Punkt auf dem Rad wandert mit dem Titel einmal um die Skala. */
+@font-face { font-family: "Radio Canada"; font-weight: 400; font-display: swap; src: url(radio-canada-latin-400-normal.woff2) format("woff2"); }
+@font-face { font-family: "Radio Canada"; font-weight: 600; font-display: swap; src: url(radio-canada-latin-600-normal.woff2) format("woff2"); }
+
+:root {
+  --glass: #d3d6d3; --glass-raised: #f3f4f1; --glass-line: #aeb3af;
+  --lit: #1f2325; --lit-dim: #4c5355;
+  --phosphor: #9c3204; --needle: #e8540f; --on-accent: #fff; --field-line: #7d8482; --bad: #a3200f;
+  --body: "Radio Canada", system-ui, sans-serif; --display: "Radio Canada", system-ui, sans-serif;
+}
+.glass { color-scheme: light; }
+.station { font-size: 1.375rem; }
+.login .station { font-size: 2rem; }
+
+.set {
+  grid-template: "now play" auto "holes play" 1fr / minmax(0, 1fr) auto; gap: 1.75rem clamp(1.5rem, 5vw, 4rem);
+  padding: clamp(1.25rem, 3.5vw, 2.5rem); margin-block: .5rem 2.5rem;
+  background: var(--glass-raised); border-radius: 1.4rem;
+  box-shadow: inset 0 0 0 1px #fff, inset 0 -.3rem 0 #d9dcd8, 0 0 0 1px #b4b9b5, 0 1.6rem 2.2rem -1.2rem rgb(31 35 37 / .35);
+}
+.set::after {
+  content: ""; grid-area: holes; align-self: end; height: 9.5rem;
+  background: radial-gradient(circle, #24292b .19rem, transparent .22rem) 0 0 / .95rem .95rem round;
+}
+.now { grid-area: now; }
+.now h1 { font-size: calc(var(--fit) * clamp(2rem, 4.4vw, 3.25rem)); line-height: 1.08; letter-spacing: -.02em; }
+.now #artist { font-size: clamp(1.1rem, 2vw, 1.375rem); color: var(--lit-dim); }
+.now .hint { margin-top: .5rem; }
+
+.play { grid-area: play; width: clamp(13rem, 27vw, 18rem); aspect-ratio: 1; border-radius: 50%; }
+.play:focus-visible { outline-offset: .5rem; }
+.play .face {
+  border-radius: 50%;
+  background: repeating-conic-gradient(from -150.6deg, var(--lit) 0 1.2deg, transparent 0 15deg);
+  -webkit-mask: radial-gradient(closest-side, transparent 90%, #000 90.5%), conic-gradient(from 151deg, transparent 58deg, #000 0);
+  mask: radial-gradient(closest-side, transparent 90%, #000 90.5%), conic-gradient(from 151deg, transparent 58deg, #000 0);
+  -webkit-mask-composite: source-in; mask-composite: intersect;
+}
+.play .cap {
+  inset: 13%; border-radius: 50%; background: #e9ebe7;
+  box-shadow: inset 0 0 0 1px #fff, inset 0 -.25rem .5rem rgb(31 35 37 / .12), 0 0 0 1px #aab0ac, 0 .7rem 1.1rem -.3rem rgb(31 35 37 / .4);
+}
+.play:hover .cap { background: #f0f2ee; }
+.play:active .cap { box-shadow: inset 0 0 0 1px #fff, 0 0 0 1px #aab0ac, 0 .2rem .4rem -.1rem rgb(31 35 37 / .4); }
+.play .cap::before {
+  content: ""; position: absolute; inset: 0; border-radius: 50%; opacity: .45; transition: transform 1s linear, opacity .4s;
+  background: radial-gradient(circle at 50% 11%, var(--needle) 0 .42rem, transparent .46rem);
+  transform: rotate(calc(-150deg + 300deg * var(--progress, 0)));
+}
+.play.on .cap::before { opacity: 1; }
+.play.tuning .cap::before { animation: seek 1.2s ease-in-out infinite alternate; }
+@keyframes seek { from { opacity: .25; } to { opacity: 1; } }
+.play svg { width: 26%; }
+
+.volume input { accent-color: var(--lit); }
+button.outline { background: var(--glass-raised); border-radius: 2rem; }
+button.outline:hover { background: #fff; }
+.login button.solid, .login a.solid { border-radius: 2rem; }
+
+@media (max-width: 44rem) {
+  .set { grid-template: "play" auto "now" auto "holes" auto / minmax(0, 1fr); padding-top: 1.75rem; }
+  .play { width: 14rem; }
+  .set::after { width: 100%; height: 4.75rem; }
+}

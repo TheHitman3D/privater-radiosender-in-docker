@@ -1,0 +1,70 @@
+/* Anzeigetafel: Titel auf Fallblättern wie am Bahnsteig, dazu eine Bahnhofsuhr mit der echten Uhrzeit.
+   Ihr Sekundenzeiger läuft nur, wenn das Radio an ist. */
+@font-face { font-family: "B612"; font-weight: 400; font-display: swap; src: url(b612-latin-400-normal.woff2) format("woff2"); }
+@font-face { font-family: "B612"; font-weight: 700; font-display: swap; src: url(b612-latin-700-normal.woff2) format("woff2"); }
+@font-face { font-family: "B612 Mono"; font-weight: 400; font-display: swap; src: url(b612-mono-latin-400-normal.woff2) format("woff2"); }
+@font-face { font-family: "B612 Mono"; font-weight: 700; font-display: swap; src: url(b612-mono-latin-700-normal.woff2) format("woff2"); }
+
+:root {
+  --glass: #131518; --glass-raised: #24282d; --glass-line: #383d44;
+  --lit: #f5f5f0; --lit-dim: #a9b0b8;
+  --phosphor: #ffd21f; --needle: #ffd21f; --on-accent: #131518; --field-line: #747c86; --bad: #ff9f8f;
+  --body: "B612", system-ui, sans-serif; --display: "B612", system-ui, sans-serif;
+}
+body { font-size: .9375rem; }
+.station { font-size: 1.375rem; }
+.login .station { font-size: 2rem; }
+h2 { font-size: 1.0625rem; }
+
+/* Ein Blatt ist genau ein Zeichen breit, deshalb überall Festbreite. */
+.now h1, .recent time {
+  font-family: "B612 Mono", monospace; text-transform: uppercase;
+  background:
+    linear-gradient(var(--glass), var(--glass)) 0 calc(var(--row) / 2) / 100% 1px repeat-x,
+    linear-gradient(var(--glass) .22em, transparent 0) 0 0 / 100% var(--row),
+    repeating-linear-gradient(90deg, var(--glass) 0 .04em, var(--glass-raised) 0 calc(1ch - .04em), var(--glass) 0 1ch);
+}
+.now h1 {
+  --row: 1.5em; font-size: calc(var(--fit) * clamp(1.6rem, 4.3vw, 3.25rem)); font-weight: 700; line-height: var(--row);
+  text-wrap: wrap; hyphens: manual; width: round(down, 100%, 1ch); padding-top: .08em; perspective: 30rem;
+}
+.now h1 span { display: inline-block; animation: flap .45s ease-in; transform-origin: 50% 0; }
+@keyframes flap { from { transform: rotateX(-88deg); } }
+.now #artist { color: var(--phosphor); font-family: "B612 Mono", monospace; text-transform: uppercase; }
+
+.play { width: clamp(12rem, 25vw, 17rem); aspect-ratio: 1; border-radius: 50%; background: #c9ccc8; box-shadow: 0 0 0 .55rem #2f343a, 0 0 0 .65rem #4a5159; transition: background .4s; }
+.play.on { background: #fafaf5; }
+.play:hover { background: #e4e6e1; }
+.play.on:hover { background: #fff; }
+.play:focus-visible { outline-offset: 1rem; }
+.play .face {
+  border-radius: 50%;
+  background:
+    repeating-conic-gradient(from -2.2deg, #14161a 0 4.4deg, transparent 0 30deg),
+    repeating-conic-gradient(from -.9deg, #14161a 0 1.8deg, transparent 0 6deg);
+  -webkit-mask: radial-gradient(closest-side, transparent 84%, #000 84.5% 95%, transparent 95.5%);
+  mask: radial-gradient(closest-side, transparent 84%, #000 84.5% 95%, transparent 95.5%);
+}
+.play .cap { inset: 0; border-radius: 50%; }
+.play .cap::before, .play .cap::after, .play::after {
+  content: ""; position: absolute; left: 50%; bottom: 50%; transform-origin: 50% 100%; background: #14161a;
+}
+.play .cap::before { width: 6.5%; height: 30%; margin-left: -3.25%; transform: rotate(calc(var(--now, 0) / 120 * 1deg)); }
+.play .cap::after { width: 5%; height: 42%; margin-left: -2.5%; transform: rotate(calc(var(--now, 0) / 10 * 1deg)); }
+.play::after {
+  width: 12%; height: 36%; margin-left: -6%; z-index: 1; opacity: 0; transition: transform .18s ease-out, opacity .3s;
+  background: radial-gradient(circle at 50% 17%, #e0211b 0 .62rem, transparent .66rem), linear-gradient(#e0211b, #e0211b) 50% 100% / .22rem 78% no-repeat;
+  transform: rotate(calc(var(--now, 0) * 6deg));
+}
+.play.on::after { opacity: 1; }
+.play svg { z-index: 2; box-sizing: border-box; width: 25%; padding: 5%; border-radius: 50%; background: #14161a; fill: #fff; }
+
+.recent li { align-items: start; grid-template-columns: 4.25rem 1fr; }
+.recent time { --row: 1.6em; line-height: var(--row); width: 5ch; color: var(--phosphor); }
+button.outline, button.solid, .login a.solid, .login input, .wishes input, .address { border-radius: 2px; }
+
+@media (max-width: 44rem) {
+  .set { text-align: left; }
+  .now { width: 100%; }
+  .play { width: 12.5rem; }
+}

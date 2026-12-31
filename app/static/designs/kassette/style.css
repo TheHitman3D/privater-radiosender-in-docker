@@ -1,0 +1,72 @@
+/* Kassette: Das Band wandert im Lauf des Titels von der linken auf die rechte Spule. */
+@font-face { font-family: "Familjen Grotesk"; font-weight: 400; font-display: swap; src: url(familjen-grotesk-latin-400-normal.woff2) format("woff2"); }
+@font-face { font-family: "Familjen Grotesk"; font-weight: 600; font-display: swap; src: url(familjen-grotesk-latin-600-normal.woff2) format("woff2"); }
+@font-face { font-family: "Caveat Brush"; font-weight: 400; font-display: swap; src: url(caveat-brush-latin-400-normal.woff2) format("woff2"); }
+
+:root {
+  --glass: #ffc62e; --glass-raised: #ffdc80; --glass-line: #c08a00;
+  --lit: #1c1a17; --lit-dim: #574300;
+  --phosphor: #1c1a17; --needle: #d4142c; --on-accent: #ffc62e; --field-line: #7a5a00; --bad: #9c0f20;
+  --body: "Familjen Grotesk", system-ui, sans-serif; --display: "Familjen Grotesk", system-ui, sans-serif;
+}
+.glass { color-scheme: light; }
+
+.play {
+  width: clamp(17rem, 39vw, 27rem); aspect-ratio: 1.58; border-radius: 1rem;
+  --screw: radial-gradient(circle, #58565f 0 .2rem, #1a191d .22rem .3rem, transparent .32rem);
+  background:
+    var(--screw) .35rem .35rem / 1rem 1rem, var(--screw) calc(100% - .35rem) .35rem / 1rem 1rem,
+    var(--screw) .35rem calc(100% - .35rem) / 1rem 1rem, var(--screw) calc(100% - .35rem) calc(100% - .35rem) / 1rem 1rem, #2b2a31;
+  background-repeat: no-repeat;
+  box-shadow: inset 0 0 0 .12rem #45434d, 0 .5rem 0 #1a191d, 0 1.6rem 1.6rem -.8rem rgb(87 60 0 / .55);
+  transition: transform .15s;
+}
+.play:active { transform: translateY(.25rem); }
+.play:focus-visible { outline-offset: .6rem; }
+/* Aufkleber */
+.play .face {
+  inset: 8% 7% 27%; border-radius: .45rem;
+  background: linear-gradient(#f7f5ee 0 42%, #d4142c 0 60%, #f2701d 0 78%, #1b8c8c 0);
+}
+.play .face::before, .play .face::after { position: absolute; font: 600 1.35rem/1 var(--display); color: #1c1a17; top: 9%; }
+.play .face::before { content: "A"; left: 4%; }
+.play .face::after { content: "C 90"; right: 4%; }
+/* Fenster mit den Spulen */
+.play .cap { inset: 32% 19% 38%; border-radius: 1.2rem; background: #141317; box-shadow: 0 0 0 .22rem #f7f5ee; overflow: hidden; }
+.play .cap::before, .play .cap::after {
+  content: ""; position: absolute; top: 50%; width: 52%; aspect-ratio: 1; border-radius: 50%; translate: 0 -50%;
+  --reel: calc(50% + 48% * var(--wound));
+  background:
+    radial-gradient(closest-side, #141317 0 9%, transparent 10% 24%, #f7f5ee 25% 30%, #5b3524 31% var(--reel), transparent calc(var(--reel) + 1%)),
+    repeating-conic-gradient(#141317 0 14deg, #f7f5ee 0 60deg) center / 34% 34% no-repeat;
+}
+.play .cap::before { left: -2%; --wound: calc(1 - var(--progress, 0)); }
+.play .cap::after { right: -2%; --wound: var(--progress, 0); }
+.play.on .cap::before, .play.on .cap::after { animation: wind 3.2s linear infinite; }
+.play.tuning .cap::before, .play.tuning .cap::after { animation-duration: .7s; }
+@keyframes wind { to { rotate: -1turn; } }
+.play svg { width: 20%; z-index: 1; fill: #f7f5ee; }
+/* Kopföffnung */
+.play::after {
+  content: ""; position: absolute; inset: 80% 19% 0; clip-path: polygon(5% 0, 95% 0, 100% 100%, 0 100%);
+  background: radial-gradient(circle at 16% 62%, #141317 0 .35rem, transparent .38rem), radial-gradient(circle at 84% 62%, #141317 0 .35rem, transparent .38rem), #3b3a43;
+}
+
+.now h1 { font: 400 calc(var(--fit) * clamp(3rem, 7vw, 5.75rem))/.92 "Caveat Brush", var(--display); }
+.now #artist { font-weight: 600; }
+
+/* Zeitachse als Tonband */
+.dial { border: 0; }
+.dial::before { content: ""; position: absolute; inset: .75rem 0 auto; height: 1.5rem; background: linear-gradient(#7c4a33, #5b3524 30% 70%, #44261a); }
+.dial line { stroke: #ffc62e; opacity: .55; }
+.dial line.minute { stroke: #ffc62e; opacity: 1; }
+.dial li { font-weight: 600; }
+.needle::before { bottom: 2.4rem; width: 4px; }
+
+button.outline, button.solid { border-radius: 2rem; border-width: 2px; }
+button.outline { border-color: var(--lit); font-weight: 600; }
+button.outline:hover { background: var(--lit); color: var(--glass); }
+
+@media (max-width: 44rem) {
+  .play { width: min(20rem, 100%); }
+}
