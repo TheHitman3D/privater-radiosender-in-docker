@@ -29,8 +29,8 @@ def clock():
 @pytest.fixture
 def make_set(clock):
     def make(ids, set_id=None, **values):
-        row = {"name": "Set", "time": "20:00", "days": "0123456", "date": None, "until": None,
-               "mode": "next", "shuffle": False, **values}  # fmt: skip
+        row = {"name": "Set", "time": "20:00", "days": "0123456", "date": None, "until": None, "minutes": None,
+               "mode": "next", "shuffle": False, "intro_id": None, "pure": False, **values}  # fmt: skip
         return sets.save(row, ids, clock.t, set_id)
 
     return make
@@ -171,6 +171,49 @@ def test_deleted_songs_leave_an_empty_set_silent(play, songs, make_set):
     assert not sets.start(set_id, 0)
 
 
+def test_two_hour_mix_starts_with_its_announcement(play, songs, make_set, add_track):
+    make_set(songs, minutes=120, shuffle=True, intro_id=add_track("jingle", title="Mix-Ansage", enabled=0))
+    assert not {"A", "B", "C", "Mix-Ansage"} & set(play("2026-12-31T20:00"))
+    mix = play("2026-12-31T22:00")
+    assert mix[0] == "Mix-Ansage" and len(mix) == 60
+    rounds = [sorted(mix[i : i + 3]) for i in range(1, 58, 3)]
+    assert rounds == [["A", "B", "C"]] * 19
+    assert not {"A", "B", "C", "Mix-Ansage"} & set(play("2027-01-01T20:00"))
+    assert play("2027-01-01T20:02") == ["Mix-Ansage"]
+
+
+def test_mix_started_by_hand_lasts_for_its_duration(play, songs, make_set, add_track, clock):
+    intro = add_track("jingle", title="Mix-Ansage", enabled=0)
+    mix = make_set(songs, time=None, days=None, minutes=30, intro_id=intro)
+    play("2026-12-31T20:10")
+    sets.start(mix, clock.t)
+    (row,) = sets.overview(clock.t)
+    assert row["ends_at"] == clock.t + 1800 and row["intro"] == "Mix-Ansage"
+    assert play("2026-12-31T20:20") == ["Mix-Ansage", "A", "B", "C", "A"]
+    play.restart()  # nach einem Neustart geht es ohne neue Ansage weiter
+    assert play("2026-12-31T20:40") == ["B", "C", "A", "B", "C", "A", "B", "C", "A", "B"]
+    assert not {"A", "B", "C"} & set(play("2026-12-31T21:00"))
+    with db.connect() as con:
+        con.execute("DELETE FROM tracks WHERE id = ?", (intro,))
+    sets.start(mix, clock.t)
+    assert play("2026-12-31T21:02") == ["A"]
+
+
+def test_undisturbed_set_holds_back_ads_and_jingles(play, songs, make_set, add_track, configure):
+    add_track("ad", title="Werbung")
+    add_track("jingle", title="Station-ID")
+    make_set(songs, minutes=60, pure=True, intro_id=add_track("jingle", title="Mix-Ansage", enabled=0))
+    play("2026-12-31T19:52")
+    configure(jingle_every_songs=2, ads_every_minutes=5)
+    assert {"Werbung", "Station-ID"} <= set(play("2026-12-31T20:00"))
+    mix = play("2026-12-31T21:00")
+    assert mix[0] == "Mix-Ansage" and set(mix[1:]) == {"A", "B", "C"}
+    assert {"Werbung", "Station-ID"} <= set(play("2026-12-31T21:08"))
+    make_set(songs, minutes=60, time="22:00")
+    play("2026-12-31T22:00")
+    assert {"Werbung", "Station-ID", "A"} <= set(play("2026-12-31T23:00"))
+
+
 # --- Mit echtem Ton --------------------------------------------------------------------------
 
 
@@ -234,6 +277,15 @@ def test_announcement_at_the_same_time_introduces_the_set(radio, add_track, make
     assert [f for i, f in enumerate(heard) if not i or f != heard[i - 1]] == [400, 1500, 1000]
 
 
+def test_own_announcement_opens_a_punctual_set(radio, add_track, make_set):
+    add_track(real=True, seconds=60, freq=400)
+    spot = add_track("jingle", real=True, seconds=4, freq=1500, enabled=0)
+    make_set([add_track(real=True, seconds=20, freq=1000, enabled=0)], mode="now", minutes=120, intro_id=spot)
+    heard = radio.run("2026-12-31T20:00:10")
+    assert [f for i, f in enumerate(heard) if not i or f != heard[i - 1]] == [400, 1500, 1000]
+    assert heard.index(1500) + LISTENER_DELAY == pytest.approx(30, abs=1.5)
+
+
 def test_intro_of_the_first_song_comes_first(radio, add_track, make_set):
     add_track(real=True, seconds=60, freq=400)
     spot = add_track("jingle", real=True, seconds=4, freq=1500, enabled=0)
@@ -261,8 +313,21 @@ def test_api(login, add_track):
     (s,) = admin.get("/api/sets").json()["entries"]
     assert (s["name"], s["time"], s["days"], s["until"], s["next_run"]) == ("Knopf", None, [], None, None)
 
+    mix = {
+        "name": "Mix",
+        "track_ids": [a, b],
+        "minutes": 120,
+        "intro_id": spot,
+        "shuffle": True,
+        "pure": True,
+    }
+    assert admin.put(f"/api/sets/{set_id}", json=mix).status_code == 204
+    (s,) = admin.get("/api/sets").json()["entries"]
+    assert {k: s[k] for k in mix} == mix and s["intro"] and s["ends_at"] is None
+
     assert admin.post(f"/api/sets/{set_id}/start").status_code == 204
-    assert admin.get("/api/live").json()["set"] == "Knopf"
+    assert admin.get("/api/sets").json()["entries"][0]["ends_at"]
+    assert admin.get("/api/live").json()["set"] == "Mix"
     assert admin.post(f"/api/sets/{set_id}/stop").status_code == 204
     assert admin.get("/api/live").json()["set"] is None
 
@@ -270,7 +335,8 @@ def test_api(login, add_track):
     for wrong in (
         {"track_ids": []}, {"track_ids": [a, a]}, {"track_ids": [spot]}, {"track_ids": [999]}, {"name": " "},
         {"days": []}, {"days": [7]}, {"time": None}, {"time": "24:00"}, {"until": "8"}, {"mode": "over"},
-        {"days": None, "date": yesterday, "until": None},
+        {"days": None, "date": yesterday, "until": None}, {"minutes": 60}, {"until": None, "minutes": 0},
+        {"until": None, "minutes": 1441}, {"intro_id": a}, {"intro_id": 999},
     ):  # fmt: skip
         assert admin.post("/api/sets", json={**body, **wrong}).status_code == 422, wrong
     assert admin.put("/api/sets/999", json=body).status_code == 404
@@ -290,3 +356,5 @@ def test_one_off_window_can_still_be_created_while_it_runs(login, add_track):
     admin = login("admin")
     assert admin.post("/api/sets", json=body).status_code == 422
     assert admin.post("/api/sets", json={**body, "until": end.strftime("%H:%M")}).status_code == 201
+    assert admin.post("/api/sets", json={**body, "minutes": 1}).status_code == 422
+    assert admin.post("/api/sets", json={**body, "minutes": 60}).status_code == 201

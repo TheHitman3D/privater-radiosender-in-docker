@@ -51,7 +51,8 @@ class Rotation:
     """Reihenfolge: gewünschte Spots, fälliger Werbeblock, dann Musik (Wunschtitel, laufendes Set, Pool).
 
     Vor der Musik läuft die für dieses Lied geplante Ansage, sonst eine fällige aus der Rotation. Ein Lied mit
-    „Als Nächstes“ kommt vor fälliger Werbung und Ansagen; die folgen direkt danach.
+    „Als Nächstes“ kommt vor fälliger Werbung und Ansagen; die folgen direkt danach. Während eines Sets, das
+    ungestört laufen soll, pausieren sie ganz.
     """
 
     def __init__(self, clock=time.time):
@@ -82,12 +83,15 @@ class Rotation:
             if queued and queued["kind"] != "music":
                 return self._take_queued(con, queued)
             # Ein schon angefangener Werbeblock läuft aber zu Ende.
-            if (self.ad_block or not at_once) and (ad := self._due_ad(con, cfg)):
+            pure = sets.is_pure(con, self.clock())
+            if (self.ad_block or not at_once) and not pure and (ad := self._due_ad(con, cfg)):
                 return ad
-            song = _item(queued) if queued else self._from_set(con) or self._from_pool(con)
-            planned = schedule.spots_before(con, song.track_id) if song else []
+            song, planned = (
+                (_item(queued), []) if queued else self._from_set(con) or (self._from_pool(con), [])
+            )
+            planned += schedule.spots_before(con, song.track_id) if song else []
             self.chosen = {song.track_id, *planned} if song and not queued else set()
-            if not planned and not at_once and (jingle := self._due_jingle(con, cfg)):
+            if not planned and not at_once and not pure and (jingle := self._due_jingle(con, cfg)):
                 if song and not queued:  # sonst bleibt es solange in der Warteschlange
                     self.pending.append(song.track_id)
                 return jingle
@@ -99,9 +103,10 @@ class Rotation:
         self.pending.extend([*planned[1:], song.track_id])
         return self._item(con, planned[0])
 
-    def _from_set(self, con) -> Item | None:
+    def _from_set(self, con) -> tuple[Item, list[int]] | None:
+        """Das nächste Lied des laufenden Sets und, falls es damit beginnt, dessen Ansage."""
         row = sets.pick(con, self.clock(), self.last_artist)
-        return _item(row) if row else None
+        return (_item(row), [row["intro"]] if row["intro"] else []) if row else None
 
     @staticmethod
     def _item(con, track_id: int) -> Item | None:
@@ -185,8 +190,7 @@ class Rotation:
                 "INSERT INTO plays (kind, title, artist, started_at) VALUES (?, ?, ?, ?)",
                 (item.kind, item.title, item.artist, now),
             )
-            if item.kind == "music":
-                sets.played(con, item.track_id)
+            sets.played(con, item.track_id)
             con.execute("DELETE FROM plays WHERE id <= (SELECT max(id) FROM plays) - 2000")
 
     def put_next(self, track_id: int) -> None:
@@ -206,11 +210,12 @@ class Rotation:
         return upnext is not None and upnext.track_id not in self.chosen
 
     def open_set(self) -> Item | None:
-        """Der Anfang des gerade begonnenen Sets, notfalls mit der Ansage, die zu dessen erstem Lied gehört."""
+        """Der Anfang des gerade begonnenen Sets: seine Ansage, die Ansage zum ersten Lied oder das Lied selbst."""
         with db.connect() as con:
-            if not (song := self._from_set(con)):
+            if not (found := self._from_set(con)):
                 return None
-            planned = schedule.spots_before(con, song.track_id)
+            song, planned = found
+            planned += schedule.spots_before(con, song.track_id)
             if not planned:
                 return song
             waiting, self.pending = self.pending, deque()

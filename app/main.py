@@ -599,8 +599,8 @@ class Times(BaseModel):
     days: list[Annotated[int, Field(ge=0, le=6)]] | None = None
     date: dt.date | None = None
 
-    def columns(self, until: str | None = None) -> dict:
-        """Prüft die Angaben und liefert die Spalten für die Datenbank."""
+    def columns(self, end_of=lambda start: None) -> dict:
+        """Prüft die Angaben und liefert die Spalten für die Datenbank. `end_of` kennt das Ende eines Zeitraums."""
         if not self.time:
             raise HTTPException(422, "Bitte eine Uhrzeit angeben.")
         row = {"time": self.time, "days": None, "date": None}
@@ -608,7 +608,7 @@ class Times(BaseModel):
             row["date"] = self.date.isoformat()
             now = time.time()
             begun = schedule.last_run(row, now)
-            if begun and not (until and schedule.end_of(begun, until) > now):
+            if begun and (end_of(begun) or 0) <= now:
                 raise HTTPException(422, "Dieser Zeitpunkt ist schon vorbei.")
         elif self.days:
             row["days"] = "".join(str(d) for d in sorted(set(self.days)))
@@ -699,8 +699,11 @@ class SetBody(Times):
     name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=60)]
     track_ids: list[int] = Field(max_length=2000)
     until: ClockTime | None = None
+    minutes: int | None = None
     mode: Literal["now", "next"] = "next"
     shuffle: bool = False
+    intro_id: int | None = None
+    pure: bool = False
 
     def row(self) -> dict:
         songs = set(self.track_ids)
@@ -710,10 +713,17 @@ class SetBody(Times):
             music = {r["id"] for r in con.execute("SELECT id FROM tracks WHERE kind = 'music'")}
         if len(songs) < len(self.track_ids) or not songs <= music:
             raise HTTPException(422, "Eines der Lieder gibt es nicht mehr. Bitte die Auswahl prüfen.")
-        row = {"name": self.name, "mode": self.mode, "shuffle": self.shuffle, "until": None}
+        if self.minutes is not None and not 1 <= self.minutes <= 24 * 60:
+            raise HTTPException(422, "Die Dauer muss zwischen 1 Minute und 24 Stunden liegen.")
+        if self.minutes and self.until:
+            raise HTTPException(422, "Bitte entweder eine Dauer oder eine Endzeit angeben.")
+        if self.intro_id and ((intro := get_item(self.intro_id)) is None or intro.kind == "music"):
+            raise HTTPException(422, "Diese Ansage gibt es nicht mehr.")
+        row = self.model_dump(include={"name", "mode", "shuffle", "intro_id", "pure", "minutes"})
         if self.time or self.days or self.date:
-            return row | self.columns(self.until) | {"until": self.until}
-        return row | {"time": None, "days": None, "date": None}
+            row["until"] = self.until
+            return row | self.columns(lambda start: sets.end_of(row, start))
+        return row | {"time": None, "days": None, "date": None, "until": None}
 
 
 def gone() -> HTTPException:
@@ -724,7 +734,12 @@ def gone() -> HTTPException:
 def list_sets(_: AsAdmin):
     now = time.time()
     entries = [
-        {**s, "days": [int(d) for d in s["days"] or ""], "next_run": local_time(s["next_run"])}
+        {
+            **s,
+            "days": [int(d) for d in s["days"] or ""],
+            "next_run": local_time(s["next_run"]),
+            "ends_at": local_time(s["ends_at"]),
+        }
         for s in sets.overview(now)
     ]
     return {"server_time": local_time(now), "entries": entries}

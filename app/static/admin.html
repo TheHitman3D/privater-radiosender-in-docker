@@ -96,8 +96,8 @@
         <h1>Sets</h1>
         <button class="solid" id="add-set">Set anlegen</button>
       </div>
-      <p class="dim">Ein Set ist deine feste Auswahl an Liedern. Es läuft zu seiner Zeit statt des Zufallsprogramms.
-        Ansagen, Werbung und Lieder aus der Warteschlange kommen auch dabei dran.</p>
+      <p class="dim">Ein Set ist dein eigener Mix, zum Beispiel zwei Stunden lang mit eigener Ansage am Anfang. Es läuft
+        statt des Zufallsprogramms, zu einer festen Zeit oder auf Knopfdruck. Lieder aus der Warteschlange kommen auch dabei dran.</p>
       <p class="error server-clock"></p>
       <ul class="list" id="set-list"></ul>
     </section>
@@ -249,22 +249,36 @@
       <legend>Wochentage</legend>
     </fieldset>
     <label data-when="date">Datum <input name="date" type="date"></label>
-    <div class="row times" data-when="days date">
-      <label>Beginn <input name="time" type="time"></label>
+    <div class="row times">
+      <label data-when="days date">Beginn <input name="time" type="time"></label>
       <label>Ende <select name="ending">
-        <option value="once">wenn jedes Lied einmal lief</option>
+        <option value="minutes">nach einer Dauer</option>
         <option value="until">zu einer Uhrzeit</option>
+        <option value="once">wenn jedes Lied einmal lief</option>
       </select></label>
+      <div class="row lasts" id="set-minutes">
+        <label>Stunden <input name="hours" type="number" min="0" max="24"></label>
+        <label>Minuten <input name="minutes" type="number" min="0" max="59"></label>
+      </div>
       <label id="set-until">Bis <input name="until" type="time"></label>
+    </div>
+    <div class="intro-pick wide">
+      <label for="set-intro">Ansage am Anfang</label>
+      <div class="row">
+        <select name="intro" id="set-intro"></select>
+        <label class="upload"><input type="file" class="sr" id="intro-file"><span>Neue Ansage hochladen</span></label>
+        <p class="dim" id="intro-state" role="status"></p>
+      </div>
     </div>
     <label data-when="days date">Start <select name="mode">
       <option value="next">nach dem laufenden Titel</option>
       <option value="now">pünktlich, laufender Titel bricht ab</option>
     </select></label>
     <label>Reihenfolge <select name="shuffle">
-      <option value="">wie in der Liste</option>
       <option value="1">gemischt</option>
+      <option value="">wie in der Liste</option>
     </select></label>
+    <label class="rotation wide"><input type="checkbox" name="pure"> Automatische Werbung und Ansagen so lange weglassen</label>
     <p class="dim wide" id="set-hint"></p>
     <p class="error wide" role="alert"></p>
     <div class="row end wide"><button type="button" id="set-cancel">Abbrechen</button><button class="solid" value="ok">Speichern</button></div>

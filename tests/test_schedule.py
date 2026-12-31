@@ -95,6 +95,7 @@ def test_existing_database_is_upgraded(tmp_path, monkeypatch):
 """,
         "play_count INTEGER NOT NULL DEFAULT 0\n",
     )
+    old = re.sub(r"    (minutes|intro_id|pure|intro_due) .*\n", "", old)
     old = re.sub(r",\n    planned .*\n    front .*\n", "\n", old)
     old = old.replace(
         """,
@@ -103,7 +104,10 @@ def test_existing_database_is_upgraded(tmp_path, monkeypatch):
 """,
         "\n",
     )
-    assert not any(column in old for column in ("round_done", "planned", "front", "device TEXT", "last_seen"))
+    assert not any(
+        column in old
+        for column in ("round_done", "planned", "front", "intro_id", "pure", "device TEXT", "last_seen")
+    )
     con = sqlite3.connect(tmp_path / "radio.db")
     con.executescript(old + "DROP TABLE schedules; DROP TABLE wishes; DROP TABLE invites;")
     con.execute(
@@ -119,6 +123,7 @@ def test_existing_database_is_upgraded(tmp_path, monkeypatch):
         assert con.execute("SELECT count(*) FROM schedules").fetchone()[0] == 0
         assert con.execute("SELECT count(*) FROM queue WHERE planned OR front").fetchone()[0] == 0
         assert con.execute("SELECT count(*) FROM sessions WHERE device = '' OR last_seen").fetchone()[0] == 0
+        assert not con.execute("SELECT minutes, intro_id, pure, intro_due FROM sets").fetchall()
         assert con.execute("SELECT count(*) FROM wishes, invites").fetchone()[0] == 0
 
 

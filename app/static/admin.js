@@ -587,20 +587,23 @@ async function loadSets() {
   );
 }
 
+const duration = (minutes) =>
+  [minutes >= 60 && `${Math.floor(minutes / 60)} Std.`, minutes % 60 && `${minutes % 60} Min.`].filter(Boolean).join(" ");
 const songCount = (n) => (n === 1 ? "1 Lied" : `${n} Lieder`);
 
 function setRow(s) {
   const act = (action, done) => run(action, done).then(() => Promise.all([loadSets(), refreshLive()]));
   const timing = !s.time ? "Nur per Knopf"
     : `${s.date ? day(s.date) : dayNames(s.days)} ${s.until ? `von ${s.time} bis ${s.until}` : `ab ${s.time}`} Uhr`;
-  const state = s.running ? `läuft gerade, ${s.played} von ${s.track_ids.length} gespielt`
+  const state = s.running && s.ends_at ? `läuft bis etwa ${s.ends_at.slice(11)} Uhr`
+    : s.running ? `läuft gerade, ${s.played} von ${s.track_ids.length} gespielt`
     : !s.time ? "" : !s.next_run ? "vorbei" : s.date ? "" : `nächstes Mal ${day(s.next_run)}`;
   const count = s.track_ids.length;
   return h("li", {},
     h("div", { className: s.running || s.next_run || !s.time ? "what" : "what off" },
       h("p", {}, s.name, s.running && h("span", { className: "badge" }, "läuft")),
-      h("p", {}, [timing, s.shuffle && "gemischt", state].filter(Boolean).join(", ")),
-      count ? h("p", {}, `${songCount(count)}, ${length(s.length)}`) : h("p", { className: "error" }, "Alle Lieder dieses Sets wurden gelöscht.")),
+      h("p", {}, [timing, s.minutes && duration(s.minutes), s.shuffle && "gemischt", state].filter(Boolean).join(", ")),
+      count ? h("p", {}, [`${songCount(count)}, ${length(s.length)}`, s.intro && `Ansage „${s.intro}“`, s.pure && "ohne Werbung und andere Ansagen"].filter(Boolean).join(", ")) : h("p", { className: "error" }, "Alle Lieder dieses Sets wurden gelöscht.")),
     h("div", { className: "actions" },
       s.running
         ? h("button", { onclick: () => act(() => api("POST", `/api/sets/${s.id}/stop`), `„${s.name}“ beendet, der laufende Titel spielt zu Ende`) }, "Beenden")
@@ -699,23 +702,71 @@ function showSetFields() {
   const { when, time, ending, until, shuffle } = setForm.elements;
   showWhen(setForm);
   const planned = when.value !== "never";
-  const fixedEnd = planned && ending.value === "until";
+  const byClock = [...ending.options].find((o) => o.value === "until");
+  byClock.hidden = byClock.disabled = !planned; // ohne Beginn gibt es nur eine Dauer
+  if (!planned && ending.value === "until") ending.value = "minutes";
   time.required = planned;
-  until.required = fixedEnd;
-  $("#set-until").hidden = !fixedEnd;
+  until.required = ending.value === "until";
+  $("#set-until").hidden = ending.value !== "until";
+  $("#set-minutes").hidden = ending.value !== "minutes";
+  const endsAfter = (seconds) =>
+    new Date(new Date(`2026-01-01T${time.value}`).getTime() + seconds * 1000).toTimeString().slice(0, 5);
   let hint = "";
-  if (fixedEnd) {
-    hint = shuffle.value
-      ? "Jedes Lied kommt einmal dran, dann wird neu gemischt. Der letzte Titel läuft zu Ende."
-      : "Danach geht es wieder von vorn los, bis die Zeit um ist. Der letzte Titel läuft zu Ende.";
-  } else if (planned && time.value && setSongs.length) {
+  if (ending.value === "once") {
     const total = tracks.filter((t) => setSongs.includes(t.id)).reduce((sum, t) => sum + t.length, 0);
-    const end = new Date(new Date(`2026-01-01T${time.value}`).getTime() + total * 1000);
-    hint = `Dauert ohne Ansagen und Werbung bis etwa ${end.toTimeString().slice(0, 5)} Uhr.`;
+    if (planned && time.value && total) hint = `Dauert ohne Ansagen und Werbung bis etwa ${endsAfter(total)} Uhr.`;
+  } else {
+    if (planned && time.value && ending.value === "minutes" && setMinutes()) hint = `Läuft bis ${endsAfter(setMinutes() * 60)} Uhr. `;
+    hint += shuffle.value
+      ? "Jedes Lied kommt einmal dran, dann wird neu gemischt. Der letzte Titel läuft zu Ende."
+      : "Nach dem letzten Lied geht es wieder von vorn los. Der letzte Titel läuft zu Ende.";
   }
   $("#set-hint").textContent = hint;
 }
+const setMinutes = () => Number(setForm.elements.hours.value) * 60 + Number(setForm.elements.minutes.value);
 setForm.addEventListener("change", showSetFields);
+
+function fillIntros(chosen) {
+  const spots = tracks.filter((t) => t.kind !== "music").sort((a, b) => (a.kind < b.kind) - (a.kind > b.kind) || byName(a, b));
+  $("#set-intro").replaceChildren(h("option", { value: "" }, "keine"), ...spots.map((t) =>
+    h("option", { value: t.id }, `${fullTitle(t)} (${KIND[t.kind]}, ${clock(t.length)})`)));
+  $("#set-intro").value = chosen && spots.some((t) => t.id === chosen) ? chosen : "";
+}
+
+/** Lädt eine Ansage nur für dieses Set hoch: Sie kommt nicht in die Rotation. */
+$("#intro-file").addEventListener("change", async (event) => {
+  const [file] = event.target.files;
+  event.target.value = "";
+  if (!file) return;
+  const entry = setEntry;
+  const say = (text, bad) => {
+    $("#intro-state").textContent = text;
+    $("#intro-state").className = bad ? "error" : "dim";
+  };
+  const save = setForm.querySelector("button.solid");
+  save.disabled = true;
+  say("Wird hochgeladen …");
+  try {
+    const response = await fetch(`/api/upload?${new URLSearchParams({ filename: file.name, kind: "jingle" })}`, { method: "POST", body: file });
+    if (!response.ok) throw new Error(errorText(await response.text()));
+    const { job: id } = await response.json();
+    let job;
+    do {
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      job = (await api("GET", "/api/jobs")).find((j) => j.id === id);
+    } while (job && isActive(job));
+    if (!job?.track_id) throw new Error(job?.error || "Die Ansage ist nicht angekommen.");
+    if (job.state === "done") await api("PATCH", `/api/tracks/${job.track_id}`, { enabled: false });
+    await loadTracks();
+    if (!tracks.some((t) => t.id === job.track_id && t.kind !== "music")) throw new Error("Diese Datei ist schon als Lied im Musikpool.");
+    if (entry === setEntry) fillIntros(job.track_id);
+    say(job.state === "done" ? "Ist da und läuft nur in diesem Set." : "War schon da und ist ausgewählt.");
+  } catch (error) {
+    say(error.message, true);
+  } finally {
+    save.disabled = false;
+  }
+});
 
 function editSet(entry) {
   setEntry = entry;
@@ -723,16 +774,21 @@ function editSet(entry) {
   setForm.reset();
   setForm.querySelector(".error").textContent = "";
   $("#set-title").textContent = entry.id ? "Set bearbeiten" : "Set anlegen";
-  const { name, when, days, date, time, until, ending, mode: how, shuffle } = setForm.elements;
+  const { name, when, days, date, time, until, ending, hours, minutes, mode: how, shuffle, pure } = setForm.elements;
   name.value = entry.name ?? "";
   when.value = entry.id && !entry.time ? "never" : entry.date ? "date" : "days";
   for (const box of days) box.checked = !entry.days?.length || entry.days.includes(Number(box.value));
   date.value = entry.date ?? "";
   time.value = entry.time ?? "";
   until.value = entry.until ?? "";
-  ending.value = entry.until ? "until" : "once";
+  ending.value = entry.until ? "until" : entry.id && !entry.minutes ? "once" : "minutes";
+  hours.value = Math.floor((entry.minutes ?? 120) / 60);
+  minutes.value = (entry.minutes ?? 120) % 60;
   how.value = entry.mode ?? "next";
-  shuffle.value = entry.shuffle ? "1" : "";
+  shuffle.value = (entry.shuffle ?? true) ? "1" : "";
+  pure.checked = Boolean(entry.pure);
+  fillIntros(entry.intro_id);
+  $("#intro-state").textContent = "";
   renderSetSongs();
   renderSetPool();
   setBox.showModal();
@@ -742,12 +798,16 @@ $("#set-cancel").addEventListener("click", () => setBox.close());
 
 setForm.addEventListener("submit", async (event) => {
   event.preventDefault();
-  const { name, when, date, time, until, ending, mode: how, shuffle } = setForm.elements;
-  const body = { name: name.value, track_ids: setSongs, mode: how.value, shuffle: Boolean(shuffle.value) };
+  const { name, when, date, time, until, ending, mode: how, shuffle, intro, pure } = setForm.elements;
+  const body = {
+    name: name.value, track_ids: setSongs, mode: how.value, shuffle: Boolean(shuffle.value),
+    intro_id: Number(intro.value) || null, pure: pure.checked,
+  };
   if (when.value !== "never") body.time = time.value;
   if (when.value === "days") body.days = chosenDays(setForm);
   if (when.value === "date") body.date = date.value;
-  if (when.value !== "never" && ending.value === "until") body.until = until.value;
+  if (ending.value === "until") body.until = until.value;
+  if (ending.value === "minutes") body.minutes = setMinutes();
   try {
     await api(setEntry.id ? "PUT" : "POST", `/api/sets${setEntry.id ? `/${setEntry.id}` : ""}`, body);
     setBox.close();

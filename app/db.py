@@ -78,9 +78,13 @@ CREATE TABLE IF NOT EXISTS sets (
     time TEXT,      -- wie bei schedules; ohne Uhrzeit läuft das Set nur auf Knopfdruck
     days TEXT,
     date TEXT,
-    until TEXT,     -- HH:MM; ohne Ende läuft jedes Lied genau einmal
+    until TEXT,     -- HH:MM; ohne until und minutes läuft jedes Lied genau einmal
+    minutes INTEGER,  -- Dauer statt einer Endzeit
     mode TEXT NOT NULL CHECK (mode IN ('now', 'next')),
     shuffle INTEGER NOT NULL,
+    intro_id INTEGER REFERENCES tracks(id) ON DELETE SET NULL,  -- Ansage, mit der das Set beginnt
+    pure INTEGER NOT NULL DEFAULT 0,       -- so lange keine Werbung und Ansagen aus der Rotation
+    intro_due INTEGER NOT NULL DEFAULT 0,  -- die Ansage kommt noch
     handled REAL,        -- letzter Termin, der schon gestartet oder ausgelassen wurde
     running_since REAL,  -- NULL = läuft gerade nicht
     ends_at REAL
@@ -151,6 +155,10 @@ def init() -> None:
             ("tracks", "round_done", "INTEGER NOT NULL DEFAULT 0"),
             ("queue", "planned", "INTEGER NOT NULL DEFAULT 0"),
             ("queue", "front", "INTEGER NOT NULL DEFAULT 0"),
+            ("sets", "minutes", "INTEGER"),
+            ("sets", "intro_id", "INTEGER REFERENCES tracks(id) ON DELETE SET NULL"),
+            ("sets", "pure", "INTEGER NOT NULL DEFAULT 0"),
+            ("sets", "intro_due", "INTEGER NOT NULL DEFAULT 0"),
             ("sessions", "device", "TEXT"),
             ("sessions", "last_seen", "REAL"),
         ):
