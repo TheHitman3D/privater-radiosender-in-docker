@@ -18,10 +18,13 @@
       <p class="station" id="station">&nbsp;</p>
       <p class="tagline" id="tagline"></p>
     </div>
-    <nav>
-      <a href="/admin" id="to-admin" hidden>Verwaltung</a>
-      <button class="text" id="logout" hidden>Abmelden</button>
-    </nav>
+    <div class="account">
+      <nav>
+        <a href="/admin" id="to-admin" hidden>Verwaltung</a>
+        <button class="text" id="logout" hidden>Abmelden</button>
+      </nav>
+      <p class="tagline" id="who"></p>
+    </div>
   </header>
 
   <main>
@@ -61,7 +64,7 @@
         </form>
         <ul class="my-wishes" id="my-wishes" aria-live="polite"></ul>
       </section>
-      <section id="other-devices">
+      <section id="other-devices" hidden>
         <h2>Auf anderen Geräten hören</h2>
         <p class="dim">Diese Adresse in VLC, Sonos oder ein Internetradio eintragen. Sie gilt nur für dein Konto, also nicht weitergeben.</p>
         <button class="outline" id="copy">Stream-Adresse kopieren</button>

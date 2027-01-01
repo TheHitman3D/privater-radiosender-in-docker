@@ -177,14 +177,12 @@ def logout(request: Request, response: Response):
 
 @app.get("/api/me")
 def me(user: AsListener):
-    with db.connect() as con:
-        account = con.execute("SELECT role FROM users WHERE id = ?", (user.id,)).fetchone()
+    allowed = manages(user)
     return {
         "id": user.id, "name": user.name, "role": user.role, "via": user.via, "cert_auth": config.CERT_AUTH,
-        # Mit Zertifikat ist die Rolle immer „hören“. Zur Verwaltung geht es dann mit dem Passwort.
-        "manages": account["role"] != "listener",
-        # Die Stream-Adresse funktioniert auf jedem Gerät, ein Einmal-Link soll aber nur für eines gelten.
-        "stream_key": None if user.via == "link" else user.stream_key,
+        "manages": allowed,
+        # Die Stream-Adresse lässt sich weitergeben. Deshalb nicht für Hörer und nicht per Einmal-Link.
+        "stream_key": user.stream_key if allowed and user.via != "link" else None,
     }  # fmt: skip
 
 
@@ -225,10 +223,20 @@ def login_page(request: Request):
     return styled_page("login.html", request)
 
 
+def manages(user: User) -> bool:
+    """Ob das Konto in die Verwaltung darf. Mit Zertifikat angemeldet ist die Rolle immer nur „hören“."""
+    with db.connect() as con:
+        account = con.execute("SELECT role FROM users WHERE id = ?", (user.id,)).fetchone()
+    return bool(account) and account["role"] != "listener"
+
+
 @app.get("/admin")
 def admin_page(request: Request):
     user = find_user(request)
-    return page("admin.html") if user and user.can("dj") else RedirectResponse("/login?weiter=admin", 303)
+    if user and user.can("dj"):
+        return page("admin.html")
+    # Wer nur hören darf, kommt zurück zum Radio. Mit Zertifikat fehlt vielleicht nur noch das Passwort.
+    return RedirectResponse("/" if user and not manages(user) else "/login?weiter=admin", 303)
 
 
 @app.get("/api/station")
@@ -962,6 +970,11 @@ async def revoke_cert(serial: str, request: Request, _: AsAdmin):
 
 class Static(StaticFiles):
     """Der Browser fragt immer nach, ob es eine neue Version gibt, damit Updates sofort ankommen."""
+
+    async def get_response(self, path: str, scope):
+        if path.endswith(".html"):  # Seiten gibt es nur über ihre Adresse, denn die prüft die Anmeldung
+            raise HTTPException(404)
+        return await super().get_response(path, scope)
 
     def file_response(self, *args, **kwargs):
         response = super().file_response(*args, **kwargs)

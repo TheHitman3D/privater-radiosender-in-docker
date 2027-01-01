@@ -28,7 +28,7 @@ export async function api(method, path, body) {
     location.href = "/login";
     return new Promise(() => {});
   }
-  if (!response.ok) throw new Error(errorText(await response.text()));
+  if (!response.ok) throw Object.assign(new Error(errorText(await response.text())), { status: response.status });
   return response.status === 204 ? null : response.json();
 }
 

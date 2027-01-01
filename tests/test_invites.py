@@ -134,7 +134,7 @@ def test_link_account_has_no_usable_password(login, server):
         assert server.post("/api/login", json={"name": "Anna", "password": password}).status_code == 401
     anna = next(u for u in admin.get("/api/users").json() if u["name"] == "Anna")
     assert admin.patch(f"/api/users/{anna['id']}", json={"password": PW}).status_code == 204
-    assert login("Anna").get("/api/me").json()["stream_key"]
+    assert login("Anna").get("/api/me").json()["via"] == "session"
 
 
 def test_new_password_and_deletion_lock_out_everything(login, device):

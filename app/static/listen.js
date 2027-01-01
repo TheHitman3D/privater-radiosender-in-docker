@@ -290,6 +290,7 @@ $("#wish").addEventListener("submit", async (event) => {
 // --- Start -----------------------------------------------------------------------------------
 
 const me = await api("GET", "/api/me");
+$("#who").textContent = `Angemeldet als ${me.name}`;
 $("#to-admin").hidden = !me.manages;
 $("#preview").hidden = !preview || me.role !== "admin";
 $("#take-design").addEventListener("click", async () => {

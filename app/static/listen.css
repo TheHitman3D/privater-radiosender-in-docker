@@ -26,7 +26,8 @@ button:disabled { opacity: .55; cursor: default; }
 /* Hörerseite */
 .listen header, .listen main { max-width: 68rem; margin: 0 auto; padding-inline: clamp(1.25rem, 4vw, 3rem); }
 .listen header { display: flex; justify-content: space-between; align-items: start; gap: 1.5rem; padding-block: 1.5rem; }
-.listen nav { display: flex; gap: 1.5rem; white-space: nowrap; }
+.account { text-align: right; min-width: 0; overflow-wrap: anywhere; }
+.listen nav { display: flex; justify-content: flex-end; gap: 1.5rem; white-space: nowrap; }
 
 .set { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: clamp(2rem, 6vw, 5rem); padding-block: clamp(1rem, 5vh, 3.5rem); }
 .now { min-width: 0; }

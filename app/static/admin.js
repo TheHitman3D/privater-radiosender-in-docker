@@ -2,6 +2,7 @@ import { $, api, clock, errorText, h, KIND } from "./common.js";
 
 const me = await api("GET", "/api/me");
 const isAdmin = me.role === "admin";
+$("#who").textContent = `${me.name}, ${isAdmin ? "Admin" : "DJ"}`;
 for (const el of document.querySelectorAll('[data-role="admin"]')) el.hidden = !isAdmin;
 
 let cfg = await api("GET", "/api/settings");
@@ -125,12 +126,16 @@ addEventListener("hashchange", () => {
 // --- Sendung ---------------------------------------------------------------------------------
 
 async function refreshLive() {
-  const state = await api("GET", "/api/live").catch(() => null);
+  const state = await api("GET", "/api/live").catch((error) => {
+    if (error.status === 403) location.replace("/"); // darf jetzt nur noch hören
+    return null;
+  });
   $("#lamp").classList.toggle("on", Boolean(state?.track));
   if (!state) {
     $("#live-meta").textContent = "Keine Verbindung zum Server";
     return;
   }
+  if (isAdmin !== ("listeners" in state)) return location.reload(); // die Rolle wurde geändert
   if (isAdmin && live && (live.set !== state.set || (state.set && live.track?.id !== state.track?.id))) loadSets();
   live = { ...state, at: Date.now() };
   $("#live-title").textContent = state.track ? fullTitle(state.track) : "Sendepause";

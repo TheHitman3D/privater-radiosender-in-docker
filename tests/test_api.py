@@ -55,7 +55,10 @@ def test_listener_cannot_administrate(login):
     oma = login("oma")
     assert oma.get("/").status_code == 200
     assert oma.get("/api/now").status_code == 200
-    assert oma.get("/admin", follow_redirects=False).status_code == 303
+    assert oma.get("/admin", follow_redirects=False).headers["location"] == "/"
+    assert oma.get("/static/admin.html").status_code == oma.get("/static/x/../admin.html").status_code == 404
+    assert oma.get("/api/me").json()["stream_key"] is None
+    assert login("dj").get("/api/me").json()["stream_key"]
     for method, path in [("GET", "/api/tracks"), ("POST", "/api/live/skip"), ("GET", "/api/users"),
                          ("POST", "/api/upload?filename=a.mp3"), ("GET", "/api/settings")]:  # fmt: skip
         assert oma.request(method, path).status_code == 403
@@ -140,7 +143,8 @@ def test_login_throttle(server):
 
 def test_password_change_ends_sessions_and_stream_key(login):
     admin, oma = login("admin"), login("oma")
-    me = oma.get("/api/me").json()
+    with db.connect() as con:
+        me = con.execute("SELECT id, stream_key FROM users WHERE name = 'oma'").fetchone()
     assert oma.head(f"/stream.mp3?key={me['stream_key']}").status_code == 200
     assert admin.patch(f"/api/users/{me['id']}", json={"password": "neues-pw-1"}).status_code == 204
     assert oma.get("/api/me").status_code == 401
@@ -203,6 +207,8 @@ def test_client_certificates(login, server, monkeypatch):
 
     me = server.get("/api/me", headers=headers).json()
     assert (me["name"], me["role"], me["via"], me["manages"]) == ("dj", "listener", "cert", True)
+    r = server.get("/admin", headers=headers, follow_redirects=False)
+    assert r.headers["location"] == "/login?weiter=admin"  # mit dem Passwort geht es weiter
     assert server.get("/api/tracks", headers=headers).status_code == 403
     assert server.get("/api/me", headers={"x-client-cert-serial": "12345"}).status_code == 401
 
