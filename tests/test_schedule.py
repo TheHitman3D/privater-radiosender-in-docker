@@ -97,16 +97,19 @@ def test_existing_database_is_upgraded(tmp_path, monkeypatch):
     )
     old = re.sub(r"    (minutes|intro_id|pure|intro_due) .*\n", "", old)
     old = re.sub(r",\n    planned .*\n    front .*\n", "\n", old)
-    old = old.replace(
-        """,
-    device TEXT,     -- nur bei Geräten, die per Einmal-Link freigeschaltet wurden
-    last_seen REAL
-""",
-        "\n",
-    )
+    old = re.sub(r",\n    device TEXT, .*\n    last_seen .*\n    app .*\n", "\n", old)
     assert not any(
         column in old
-        for column in ("round_done", "planned", "front", "intro_id", "pure", "device TEXT", "last_seen")
+        for column in (
+            "round_done",
+            "planned",
+            "front",
+            "intro_id",
+            "pure",
+            "device TEXT",
+            "last_seen",
+            "    app ",
+        )
     )
     con = sqlite3.connect(tmp_path / "radio.db")
     con.executescript(old + "DROP TABLE schedules; DROP TABLE wishes; DROP TABLE invites;")
@@ -122,7 +125,10 @@ def test_existing_database_is_upgraded(tmp_path, monkeypatch):
         assert con.execute("SELECT round_done FROM tracks").fetchone()[0] == 0
         assert con.execute("SELECT count(*) FROM schedules").fetchone()[0] == 0
         assert con.execute("SELECT count(*) FROM queue WHERE planned OR front").fetchone()[0] == 0
-        assert con.execute("SELECT count(*) FROM sessions WHERE device = '' OR last_seen").fetchone()[0] == 0
+        assert (
+            con.execute("SELECT count(*) FROM sessions WHERE device = '' OR last_seen OR app").fetchone()[0]
+            == 0
+        )
         assert not con.execute("SELECT minutes, intro_id, pure, intro_due FROM sets").fetchall()
         assert con.execute("SELECT count(*) FROM wishes, invites").fetchone()[0] == 0
 

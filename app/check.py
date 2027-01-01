@@ -10,7 +10,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import config, db, fingerprint, media, names
+from . import config, covers, db, fingerprint, media, names
 
 log = logging.getLogger("radio.check")
 
@@ -206,6 +206,7 @@ def resolve(keep: list[int], drop: dict[int, int]) -> None:
         )
     for old in drop:
         (config.MEDIA_DIR / tracks[old]["file"]).unlink(missing_ok=True)
+        covers.forget(tracks[old]["file"])
 
 
 def _replace(con, old: dict, new: dict) -> None:

@@ -58,7 +58,6 @@ def test_listener_cannot_administrate(login):
     assert oma.get("/admin", follow_redirects=False).headers["location"] == "/"
     assert oma.get("/static/admin.html").status_code == oma.get("/static/x/../admin.html").status_code == 404
     assert oma.get("/api/me").json()["stream_key"] is None
-    assert login("dj").get("/api/me").json()["stream_key"]
     for method, path in [("GET", "/api/tracks"), ("POST", "/api/live/skip"), ("GET", "/api/users"),
                          ("POST", "/api/upload?filename=a.mp3"), ("GET", "/api/settings")]:  # fmt: skip
         assert oma.request(method, path).status_code == 403
@@ -141,7 +140,8 @@ def test_login_throttle(server):
     assert server.post("/api/login", json={"name": "admin", "password": PW}).status_code == 429
 
 
-def test_password_change_ends_sessions_and_stream_key(login):
+def test_password_change_ends_sessions_and_stream_key(login, configure):
+    configure(stream_links=True)
     admin, oma = login("admin"), login("oma")
     with db.connect() as con:
         me = con.execute("SELECT id, stream_key FROM users WHERE name = 'oma'").fetchone()

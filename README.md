@@ -32,7 +32,8 @@ Sobald der erste Titel hochgeladen ist, geht der Sender los.
 | **Einladen per Link** | Unter *Zugänge* einen Link für eine Person erstellen. Er funktioniert einmal, schaltet genau ein Gerät ohne Passwort frei und verfällt ungenutzt nach 7 Tagen. Jedes weitere Gerät braucht einen neuen Link, verlorene Geräte lassen sich einzeln sperren. |
 | **Designs** | Fünf Designs für Hörerseite und Anmeldung, mit einem Klick umschaltbar unter *Einstellungen*, auch offene Seiten wechseln sofort: Magisches Auge, Kofferradio, Kassette, Plattencover, Anzeigetafel. Das passende Bild erscheint auch auf Sperrbildschirm und Autodisplay. |
 | **Rollen** | *Hören*: nur Radio und Liedwünsche, kein Zugang zur Verwaltung. *DJ*: zusätzlich Musik hochladen und einreihen, ohne zu sehen, wer zuhört, was andere hochgeladen oder gewünscht haben und wie voll der Server ist. *Admin*: alles. |
-| **Andere Geräte** | DJs und Admins haben eine eigene Stream-Adresse für VLC, Sonos oder Internetradios (auf der Hörerseite unten). Ein neues Passwort macht sie ungültig. |
+| **Android-App** | Radio für Handy und Android Auto, mit Titel, Interpret, Bild und Laufzeit auf dem Autodisplay. Anmelden per Einmal-Link oder Passwort. Jedes Telefon steht unter *Zugänge* und lässt sich einzeln sperren. Siehe [android/README.md](android/README.md). |
+| **Andere Geräte** | Stream-Adressen für VLC, Sonos oder Internetradios sind ausgeschaltet, weil man sie weitergeben kann. Unter *Einstellungen* lassen sie sich für DJs und Admins erlauben (auf der Hörerseite unten). Jede spielt dann nur auf einem Gerät gleichzeitig, und ein neues Passwort macht sie ungültig. |
 
 ## HTTPS und Zertifikate
 
@@ -158,5 +159,7 @@ python -m venv .venv && .venv/bin/pip install -r requirements-dev.txt   # ffmpeg
 | `app/lineup.py` | Warteschlange und „Als Nächstes“ |
 | `app/static/designs/` | Designs, je ein Ordner mit `style.css`, `cover.png` und `preview.png`. Ein neues kommt zusätzlich in `Design` (`app/settings.py`) und `DESIGNS` (`admin.js`). |
 | `app/ingest.py` | Uploads und YouTube prüfen und einmessen |
+| `app/covers.py` | Bilder zu den Liedern für die App |
 | `app/main.py` | Seiten und API |
 | `app/auth.py`, `app/certs.py` | Konten, Sitzungen, Einmal-Links, Zertifikate |
+| `android/` | Android-App, siehe [android/README.md](android/README.md) |

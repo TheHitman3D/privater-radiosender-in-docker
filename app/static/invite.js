@@ -22,6 +22,10 @@ api("POST", "/api/login/link/check", { token }).then(({ name, signed_in_as }) =>
   }
   $("#greeting").textContent = `Hallo ${name}, hiermit schaltest du das Radio auf diesem Gerät frei.`;
   $("#invite").hidden = false;
+  if (/Android/.test(navigator.userAgent)) {
+    $("#in-app").href = `privatradio://einladung?adresse=${encodeURIComponent(location.origin)}&token=${token}`;
+    $("#in-app").hidden = false;
+  }
 }).catch(fail);
 
 $("#redeem").addEventListener("click", async (event) => {

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="glass">#0B1411</color>
+    <color name="glass_raised">#13211B</color>
+    <color name="glass_line">#4A6357</color>
+    <color name="lit">#EBE5C8</color>
+    <color name="lit_dim">#98A38F</color>
+    <color name="phosphor">#7DFBB0</color>
+    <color name="warning">#FFB4A0</color>
+</resources>

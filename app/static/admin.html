@@ -148,6 +148,11 @@
           <div class="designs" id="designs"></div>
         </fieldset>
         <fieldset>
+          <legend>Stream-Adressen</legend>
+          <label class="switch"><input name="stream_links" type="checkbox"> Für VLC, Sonos und Internetradios erlauben</label>
+          <p class="dim">Mit so einer Adresse hört jeder, der sie kennt, ohne sich anzumelden. Ausgeschaltet gilt keine mehr, auch keine schon kopierte. Eingeschaltet bekommen nur DJs und Admins eine, und jede spielt immer nur auf einem Gerät gleichzeitig.</p>
+        </fieldset>
+        <fieldset>
           <legend>Grenzen für neue Titel</legend>
           <p class="dim">Gelten für alle Uploads und YouTube-Links. Vorhandene Titel bleiben.</p>
           <label>Musik höchstens <span class="unit"><input name="max_music_seconds" type="number" min="0.5" max="360" step="0.5" data-factor="60" required> Minuten</span></label>
@@ -168,7 +173,7 @@
     <section id="zugaenge" hidden>
       <form id="new-invite" class="new-user first">
         <h1>Per Link einladen</h1>
-        <p class="dim">Wer den Link öffnet, kann ohne Passwort hören. Er funktioniert einmal und schaltet genau ein Gerät frei.</p>
+        <p class="dim">Wer den Link öffnet, kann ohne Passwort hören, im Browser oder in der Android-App. Er funktioniert einmal und schaltet genau ein Gerät frei.</p>
         <div class="row">
           <label>Name <input name="name" required maxlength="40" autocomplete="off"></label>
           <button class="solid">Link erstellen</button>

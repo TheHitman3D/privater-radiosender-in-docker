@@ -19,6 +19,9 @@ class Settings(BaseModel):
     tagline: str = Field("", max_length=120)
     design: Design = "auge"
 
+    # Eine Stream-Adresse lässt sich weitergeben, deshalb nur auf ausdrücklichen Wunsch.
+    stream_links: bool = False
+
     # Grenzen für neue Titel
     max_music_seconds: int = Field(600, ge=30, le=6 * 3600)
     max_spot_seconds: int = Field(120, ge=5, le=3600)

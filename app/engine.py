@@ -398,6 +398,7 @@ class Encoder:
 class Listener:
     user_id: int
     name: str
+    by_key: bool = False  # über die Stream-Adresse statt angemeldet
     queue: asyncio.Queue = field(default_factory=lambda: asyncio.Queue(maxsize=600))
 
 
@@ -421,8 +422,11 @@ class Broadcaster:
             except asyncio.QueueFull:
                 self.drop(listener)  # Verbindung ist tot oder viel zu langsam
 
-    def subscribe(self, user_id: int, name: str) -> Listener:
-        listener = Listener(user_id, name)
+    def subscribe(self, user_id: int, name: str, by_key: bool = False) -> Listener:
+        if by_key:
+            # Eine weitergegebene Adresse nützt nichts: Es hört immer nur das Gerät, das zuletzt kam.
+            self.kick_keys(user_id)
+        listener = Listener(user_id, name, by_key)
         listener.queue.put_nowait(b"".join(self.burst))
         self.listeners.add(listener)
         return listener
@@ -435,6 +439,10 @@ class Broadcaster:
 
     def kick_user(self, user_id: int) -> None:
         for listener in [x for x in self.listeners if x.user_id == user_id]:
+            self.drop(listener)
+
+    def kick_keys(self, user_id: int | None = None) -> None:
+        for listener in [x for x in self.listeners if x.by_key and user_id in (None, x.user_id)]:
             self.drop(listener)
 
 

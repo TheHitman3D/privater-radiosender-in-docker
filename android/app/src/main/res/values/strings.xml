@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Privatradio</string>
+
+    <string name="connect_title">Radio verbinden</string>
+    <string name="address">Adresse oder Einladungslink</string>
+    <string name="address_hint">radio.example.de</string>
+    <string name="name">Name</string>
+    <string name="password">Passwort</string>
+    <string name="connect">Anmelden</string>
+    <string name="redeem">Dieses Telefon freischalten</string>
+    <string name="connect_help">Mit Einladungslink brauchst du weder Name noch Passwort. Der Link funktioniert nur einmal.</string>
+    <string name="already_connected">Dieses Telefon ist schon angemeldet. Der Einladungslink bleibt gültig.</string>
+
+    <string name="play">Radio einschalten</string>
+    <string name="stop">Radio ausschalten</string>
+    <string name="sign_out">Abmelden</string>
+    <string name="sign_out_question">Dieses Telefon abmelden? Für die nächste Anmeldung brauchst du einen neuen Einladungslink oder dein Passwort.</string>
+    <string name="cancel">Abbrechen</string>
+    <string name="cover">Bild zum Titel</string>
+    <string name="radio_off">Radio ist aus</string>
+    <string name="off">Zum Einschalten auf Play tippen</string>
+    <string name="tuning">Verbindung wird aufgebaut</string>
+
+    <string name="live">Live hören</string>
+    <string name="silence">Sendepause</string>
+    <string name="ad">Werbung</string>
+    <string name="jingle">Ansage</string>
+
+    <string name="error_address">Das ist keine gültige Adresse.</string>
+    <string name="error_https">Diese Adresse ist nur ohne Verschlüsselung erreichbar. Unterwegs braucht das Radio HTTPS, sonst könnte jemand dein Passwort mitlesen. Ohne geht es nur im eigenen WLAN.</string>
+    <string name="error_reach">Unter dieser Adresse meldet sich kein Radio. Stimmt die Adresse, und bist du online?</string>
+    <string name="error_server">Der Server antwortet gerade nicht richtig. Bitte später noch einmal versuchen.</string>
+    <string name="error_login_needed">Bitte gib Name und Passwort ein.</string>
+    <string name="error_signed_out">Dieses Telefon ist nicht mehr angemeldet. Öffne die App und melde dich neu an.</string>
+    <string name="error_not_signed_in">Öffne zuerst die App auf dem Telefon und melde dich an.</string>
+</resources>

@@ -176,6 +176,9 @@ dialog .segmented span { padding-inline: clamp(.45rem, 2.4vw, .8rem); white-spac
 /* Formulare */
 .settings { display: grid; gap: 2rem; max-width: 40rem; justify-items: start; }
 .settings fieldset { width: 100%; border: 0; border-top: 1px solid var(--line); padding: 0; margin: 0; display: grid; gap: .85rem; }
+html { scroll-padding-bottom: 6rem; } /* Platz für die feste Leiste mit „Speichern“ */
+.settings label.switch { display: flex; align-items: center; gap: .6rem; }
+.settings label.switch input { width: 1.15rem; height: 1.15rem; margin: 0; accent-color: var(--green, #0b6b41); }
 .settings .save { position: sticky; bottom: 0; width: 100%; padding: .85rem 0; background: var(--desk); border-top: 1px solid var(--line); }
 .settings legend { font: 600 1.5rem/1.2 var(--display); padding: 0 1rem .35rem 0; }
 .settings label { display: grid; grid-template-columns: 16rem 1fr; align-items: center; gap: .35rem 1rem; }

@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/root"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:defaultFocusHighlightEnabled="false" android:fillViewport="true">
+
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:orientation="vertical" android:paddingHorizontal="24dp" android:paddingVertical="20dp">
+
+        <LinearLayout android:id="@+id/connect" android:layout_width="match_parent" android:layout_height="match_parent"
+            android:gravity="center_vertical" android:orientation="vertical" android:visibility="gone">
+
+            <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:accessibilityHeading="true" android:fontFamily="sans-serif-medium"
+                android:text="@string/connect_title" android:textColor="@color/lit" android:textSize="28sp" />
+            <TextView style="@style/Label" android:labelFor="@id/address" android:text="@string/address" />
+            <EditText android:id="@+id/address" style="@style/Field" android:hint="@string/address_hint"
+                android:importantForAutofill="no" android:inputType="textUri" />
+            <LinearLayout android:id="@+id/login" android:layout_width="match_parent"
+                android:layout_height="wrap_content" android:orientation="vertical">
+                <TextView style="@style/Label" android:labelFor="@id/name" android:text="@string/name" />
+                <EditText android:id="@+id/name" style="@style/Field" android:autofillHints="username"
+                    android:inputType="textNoSuggestions" />
+                <TextView style="@style/Label" android:labelFor="@id/password" android:text="@string/password" />
+                <EditText android:id="@+id/password" style="@style/Field" android:autofillHints="password"
+                    android:imeOptions="actionGo" android:inputType="textPassword" />
+            </LinearLayout>
+            <TextView android:id="@+id/error" android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:layout_marginTop="18dp" android:accessibilityLiveRegion="polite"
+                android:textColor="@color/warning" android:textSize="16sp" android:visibility="gone" />
+            <Button android:id="@+id/submit" android:layout_width="match_parent" android:layout_height="54dp"
+                android:layout_marginTop="22dp" android:background="@drawable/solid"
+                android:fontFamily="sans-serif-medium" android:stateListAnimator="@null"
+                android:text="@string/connect" android:textAllCaps="false" android:textColor="@color/glass"
+                android:textSize="17sp" />
+            <TextView style="@style/Label" android:text="@string/connect_help" />
+        </LinearLayout>
+
+        <LinearLayout android:id="@+id/radio" android:layout_width="match_parent" android:layout_height="match_parent"
+            android:gravity="center_horizontal" android:orientation="vertical" android:visibility="gone">
+
+            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:gravity="center_vertical">
+                <TextView android:id="@+id/station" android:layout_width="0dp" android:layout_height="wrap_content"
+                    android:layout_weight="1" android:ellipsize="end" android:fontFamily="sans-serif-medium"
+                    android:maxLines="1" android:textColor="@color/lit" android:textSize="20sp" />
+                <Button android:id="@+id/sign_out" style="@android:style/Widget.Material.Button.Borderless"
+                    android:layout_width="wrap_content" android:layout_height="48dp" android:paddingEnd="0dp"
+                    android:text="@string/sign_out" android:textAllCaps="false" android:textColor="@color/lit_dim"
+                    android:textSize="15sp" />
+            </LinearLayout>
+            <Space android:layout_width="0dp" android:layout_height="0dp" android:layout_weight="1" />
+            <ImageView android:id="@+id/cover" android:layout_width="280dp" android:layout_height="280dp"
+                android:layout_marginTop="20dp" android:background="@drawable/rounded"
+                android:contentDescription="@string/cover" android:scaleType="centerCrop" />
+            <TextView android:id="@+id/title" android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:layout_marginTop="28dp" android:ellipsize="end" android:fontFamily="sans-serif-medium"
+                android:gravity="center" android:maxLines="2" android:textColor="@color/lit" android:textSize="26sp" />
+            <TextView android:id="@+id/artist" android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:layout_marginTop="6dp" android:ellipsize="end" android:gravity="center" android:maxLines="1"
+                android:textColor="@color/lit_dim" android:textSize="18sp" />
+            <ProgressBar android:id="@+id/progress" style="@android:style/Widget.Material.ProgressBar.Horizontal"
+                android:layout_width="match_parent" android:layout_height="4dp" android:layout_marginTop="28dp"
+                android:importantForAccessibility="no" android:max="1000" android:progressDrawable="@drawable/progress" />
+            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:layout_marginTop="8dp">
+                <TextView android:id="@+id/position" android:layout_width="0dp" android:layout_height="wrap_content"
+                    android:layout_weight="1" android:fontFeatureSettings="tnum" android:textColor="@color/lit_dim" />
+                <TextView android:id="@+id/length" android:layout_width="wrap_content"
+                    android:layout_height="wrap_content" android:fontFeatureSettings="tnum"
+                    android:textColor="@color/lit_dim" />
+            </LinearLayout>
+            <ImageButton android:id="@+id/play" android:layout_width="80dp" android:layout_height="80dp"
+                android:layout_marginTop="20dp" android:background="@drawable/round"
+                android:contentDescription="@string/play" android:padding="18dp" android:scaleType="fitCenter"
+                android:src="@drawable/ic_play" android:stateListAnimator="@null" />
+            <TextView android:id="@+id/hint" android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:layout_marginTop="16dp" android:accessibilityLiveRegion="polite" android:gravity="center"
+                android:minLines="2" android:textColor="@color/lit_dim" android:textSize="15sp" />
+            <Space android:layout_width="0dp" android:layout_height="0dp" android:layout_weight="1" />
+        </LinearLayout>
+    </LinearLayout>
+</ScrollView>

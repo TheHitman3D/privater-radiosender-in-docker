@@ -1135,6 +1135,7 @@ function showSettings() {
     : "Werbung läuft zurzeit nur auf Knopfdruck.";
   for (const input of $("#settings").querySelectorAll("input")) {
     if (input.type === "radio") input.checked = input.value === cfg[input.name];
+    else if (input.type === "checkbox") input.checked = cfg[input.name];
     else input.value = input.dataset.factor ? cfg[input.name] / input.dataset.factor : cfg[input.name];
   }
 }
@@ -1143,7 +1144,8 @@ $("#settings").addEventListener("submit", async (event) => {
   event.preventDefault();
   const values = {};
   for (const input of event.target.querySelectorAll("input:not([type=radio])")) {
-    values[input.name] = input.type === "number" ? input.valueAsNumber * (input.dataset.factor ?? 1) : input.value;
+    values[input.name] = input.type === "number" ? input.valueAsNumber * (input.dataset.factor ?? 1)
+      : input.type === "checkbox" ? input.checked : input.value;
   }
   const saved = await run(() => api("PUT", "/api/settings", values), "Einstellungen gespeichert");
   if (saved) {

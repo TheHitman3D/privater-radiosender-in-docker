@@ -18,8 +18,9 @@ CREATE TABLE IF NOT EXISTS sessions (
     token_hash TEXT PRIMARY KEY,
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     expires_at REAL NOT NULL,
-    device TEXT,     -- nur bei Geräten, die per Einmal-Link freigeschaltet wurden
-    last_seen REAL
+    device TEXT,     -- nur bei Geräten, die per Einmal-Link oder in der App freigeschaltet wurden
+    last_seen REAL,
+    app INTEGER NOT NULL DEFAULT 0  -- Android-App: darf nur hören, egal welche Rolle das Konto hat
 );
 -- Einmal-Links: Jeder schaltet genau ein Gerät frei und wird dabei gelöscht.
 CREATE TABLE IF NOT EXISTS invites (
@@ -161,6 +162,7 @@ def init() -> None:
             ("sets", "intro_due", "INTEGER NOT NULL DEFAULT 0"),
             ("sessions", "device", "TEXT"),
             ("sessions", "last_seen", "REAL"),
+            ("sessions", "app", "INTEGER NOT NULL DEFAULT 0"),
         ):
             if column not in {r["name"] for r in con.execute(f"PRAGMA table_info({table})")}:
                 con.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")

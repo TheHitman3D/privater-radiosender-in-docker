@@ -102,13 +102,14 @@ def _token_hash(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
-def _add_session(con, user_id: int, days: float, device: str | None = None) -> str:
+def _add_session(con, user_id: int, days: float, device: str | None = None, app: bool = False) -> str:
     token = secrets.token_urlsafe(32)
     now = time.time()
     con.execute("DELETE FROM sessions WHERE expires_at < ?", (now,))
     con.execute(
-        "INSERT INTO sessions (token_hash, user_id, expires_at, device, last_seen) VALUES (?, ?, ?, ?, ?)",
-        (_token_hash(token), user_id, now + days * 86400, device, now),
+        "INSERT INTO sessions (token_hash, user_id, expires_at, device, last_seen, app) "
+        "VALUES (?, ?, ?, ?, ?, ?)",
+        (_token_hash(token), user_id, now + days * 86400, device, now, app),
     )
     return token
 
@@ -116,6 +117,12 @@ def _add_session(con, user_id: int, days: float, device: str | None = None) -> s
 def open_session(user: User) -> str:
     with db.connect() as con:
         return _add_session(con, user.id, config.SESSION_DAYS)
+
+
+def open_app(user: User, device: str) -> str:
+    """Die App bleibt angemeldet wie ein Gerät mit Einmal-Link und lässt sich genauso sperren."""
+    with db.connect() as con:
+        return _add_session(con, user.id, config.DEVICE_DAYS, device, app=True)
 
 
 def close_session(token: str) -> None:
@@ -126,8 +133,8 @@ def close_session(token: str) -> None:
 def by_session(token: str) -> User | None:
     with db.connect() as con:
         row = con.execute(
-            "SELECT u.*, s.token_hash, s.device, s.last_seen FROM sessions s JOIN users u ON u.id = s.user_id "
-            "WHERE s.token_hash = ? AND s.expires_at > ?",
+            "SELECT u.*, s.token_hash, s.device, s.last_seen, s.app FROM sessions s "
+            "JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires_at > ?",
             (_token_hash(token), now := time.time()),
         ).fetchone()
         if not row:
@@ -139,7 +146,7 @@ def by_session(token: str) -> User | None:
                 "UPDATE sessions SET last_seen = ?, expires_at = ? WHERE token_hash = ?",
                 (now, now + config.DEVICE_DAYS * 86400, row["token_hash"]),
             )
-    return _user(row, via="link")
+    return _user(row, role="listener", via="app") if row["app"] else _user(row, via="link")
 
 
 def create_invite(user_id: int) -> tuple[str, float]:
@@ -167,14 +174,14 @@ def invited_name(token: str) -> str | None:
     return row["name"] if row else None
 
 
-def redeem_invite(token: str, device: str) -> str | None:
+def redeem_invite(token: str, device: str, app: bool = False) -> str | None:
     """Verbraucht den Link und liefert die Sitzung des Geräts. Beides geschieht zusammen oder gar nicht."""
     with db.connect() as con:
         row = con.execute(
             "DELETE FROM invites WHERE token_hash = ? AND expires_at > ? RETURNING user_id",
             (_token_hash(token), time.time()),
         ).fetchone()
-        return _add_session(con, row["user_id"], config.DEVICE_DAYS, device) if row else None
+        return _add_session(con, row["user_id"], config.DEVICE_DAYS, device, app) if row else None
 
 
 # Reihenfolge zählt: Chrome nennt sich auch Safari, Edge nennt sich auch Chrome.
@@ -193,7 +200,9 @@ def device_name(user_agent: str) -> str:
 
 def by_stream_key(key: str) -> User | None:
     with db.connect() as con:
-        row = con.execute("SELECT * FROM users WHERE stream_key = ?", (key,)).fetchone()
+        row = con.execute(
+            "SELECT * FROM users WHERE stream_key = ? AND role != 'listener'", (key,)
+        ).fetchone()
     return _user(row, role="listener", via="key") if row else None
 
 

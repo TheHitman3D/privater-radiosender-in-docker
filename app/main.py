@@ -14,12 +14,12 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated, Literal
 
-from fastapi import Body, Depends, FastAPI, HTTPException, Request, Response
+from fastapi import Body, Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-from . import auth, certs, check, config, db, ingest, lineup, media, schedule, sets, settings, wishes
+from . import auth, certs, check, config, covers, db, ingest, lineup, media, schedule, sets, settings, wishes
 from .auth import User
 from .engine import LEAD, LISTENER_DELAY, Broadcaster, Engine, Mixer
 from .rotation import Rotation, get_item
@@ -125,9 +125,14 @@ def set_session(request: Request, response: Response, token: str, days: int) -> 
     )  # fmt: skip
 
 
+# Die Android-App nennt hier das Telefon. Sie bleibt angemeldet, darf aber nur hören.
+AppDevice = Annotated[str, StringConstraints(strip_whitespace=True, max_length=60)]
+
+
 class Login(BaseModel):
     name: str = Field(max_length=100)
     password: str = Field(max_length=200)
+    app: AppDevice = ""
 
 
 @app.post("/api/login")
@@ -141,6 +146,9 @@ def login(body: Login, request: Request, response: Response):
         throttle.failed(ip)
         raise HTTPException(401, "Name oder Passwort stimmt nicht.")
     throttle.succeeded(ip)
+    if body.app:
+        set_session(request, response, auth.open_app(user, f"App auf {body.app}"), config.DEVICE_DAYS)
+        return {"role": "listener"}
     set_session(request, response, auth.open_session(user), config.SESSION_DAYS)
     return {"role": user.role}
 
@@ -161,9 +169,11 @@ def check_link(token: LinkToken, request: Request):
 
 
 @app.post("/api/login/link", status_code=204)
-def redeem_link(token: LinkToken, request: Request, response: Response):
-    device = auth.device_name(request.headers.get("user-agent", ""))
-    if not (session := auth.redeem_invite(token, device)):
+def redeem_link(
+    token: LinkToken, request: Request, response: Response, app: Annotated[AppDevice, Body()] = ""
+):
+    device = f"App auf {app}" if app else auth.device_name(request.headers.get("user-agent", ""))
+    if not (session := auth.redeem_invite(token, device, app=bool(app))):
         raise HTTPException(410, LINK_GONE)
     set_session(request, response, session, config.DEVICE_DAYS)
 
@@ -181,8 +191,9 @@ def me(user: AsListener):
     return {
         "id": user.id, "name": user.name, "role": user.role, "via": user.via, "cert_auth": config.CERT_AUTH,
         "manages": allowed,
-        # Die Stream-Adresse lässt sich weitergeben. Deshalb nicht für Hörer und nicht per Einmal-Link.
-        "stream_key": user.stream_key if allowed and user.via != "link" else None,
+        "stream_key": user.stream_key
+        if allowed and user.via in ("session", "cert") and settings.load().stream_links
+        else None,
     }  # fmt: skip
 
 
@@ -258,7 +269,10 @@ def healthz(request: Request):
 
 @app.api_route("/stream.mp3", methods=["GET", "HEAD"])
 async def stream(request: Request, key: str = ""):
-    user = await asyncio.to_thread(lambda: find_user(request) or (auth.by_stream_key(key) if key else None))
+    by_key = key and settings.load().stream_links
+    user = await asyncio.to_thread(
+        lambda: find_user(request) or (auth.by_stream_key(key) if by_key else None)
+    )
     if not user:
         raise HTTPException(401, "Bitte anmelden.")
     headers = {"Cache-Control": "no-store", "X-Accel-Buffering": "no"}
@@ -268,7 +282,7 @@ async def stream(request: Request, key: str = ""):
     broadcaster: Broadcaster = request.app.state.broadcaster
 
     async def chunks():
-        listener = broadcaster.subscribe(user.id, user.name)
+        listener = broadcaster.subscribe(user.id, user.name, by_key=user.via == "key")
         try:
             while (chunk := await listener.queue.get()) is not None:
                 yield chunk
@@ -296,14 +310,27 @@ def on_air_json(request: Request, delay: float) -> dict:
 
 
 @app.get("/api/now")
-def now(request: Request, _: AsListener):
+def now(request: Request, _: AsListener, delay: Annotated[float, Query(ge=0, le=120)] = LISTENER_DELAY):
+    """`delay` ist der Verzug des Hörers in Sekunden. Die App kennt ihren genau, der Browser nicht."""
     with db.connect() as con:
         recent = con.execute(
             "SELECT title, artist, started_at FROM plays WHERE kind = 'music' AND started_at <= ? "
             "ORDER BY id DESC LIMIT 11",
-            (time.time() - LISTENER_DELAY,),
+            (time.time() - delay,),
         ).fetchall()
-    return {**station(), **on_air_json(request, LISTENER_DELAY), "recent": [dict(r) for r in recent]}
+    return {**station(), **on_air_json(request, delay), "recent": [dict(r) for r in recent]}
+
+
+@app.get("/api/tracks/{track_id}/cover")
+def cover(track_id: int, _: AsListener):
+    """Das Bild zum Lied, falls es eines gibt. Sonst zeigt die App das Bild des Designs."""
+    with db.connect() as con:
+        row = con.execute(
+            "SELECT file, source FROM tracks WHERE id = ? AND kind = 'music'", (track_id,)
+        ).fetchone()
+    if not row or not (path := covers.find(row["file"], row["source"])):
+        raise HTTPException(404, "Zu diesem Titel gibt es kein Bild.")
+    return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=86400"})
 
 
 # --- Musikpool -------------------------------------------------------------------------------
@@ -380,6 +407,7 @@ def delete_track(track_id: int, user: AsDj):
     with db.connect() as con:
         con.execute("DELETE FROM tracks WHERE id = ?", (track_id,))
     (config.MEDIA_DIR / row["file"]).unlink(missing_ok=True)
+    covers.forget(row["file"])
 
 
 @app.get("/api/tracks/{track_id}/audio")
@@ -805,10 +833,12 @@ def get_settings(user: AsDj):
 
 
 @app.put("/api/settings")
-def put_settings(body: settings.Settings, _: AsAdmin):
+async def put_settings(body: settings.Settings, request: Request, _: AsAdmin):
     """Ändert nur, was mitgeschickt wird."""
     new = settings.load().model_copy(update={k: getattr(body, k) for k in body.model_fields_set})
-    settings.save(new)
+    await asyncio.to_thread(settings.save, new)
+    if not new.stream_links:
+        request.app.state.broadcaster.kick_keys()
     return new
 
 
@@ -933,6 +963,8 @@ async def edit_user(user_id: int, body: UserPatch, request: Request, _: AsAdmin)
     await asyncio.to_thread(change)
     if body.password:
         request.app.state.broadcaster.kick_user(user_id)
+    elif body.role == "listener":
+        request.app.state.broadcaster.kick_keys(user_id)
 
 
 @app.delete("/api/users/{user_id}", status_code=204)
