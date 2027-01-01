@@ -1,4 +1,4 @@
-import { $, api, clock, errorText, h, KIND } from "./common.js";
+import { $, api, clock, DESIGNS, errorText, h, KIND } from "./common.js";
 
 const me = await api("GET", "/api/me");
 const isAdmin = me.role === "admin";
@@ -1105,10 +1105,6 @@ async function refreshJobs() {
 
 // --- Einstellungen ---------------------------------------------------------------------------
 
-const DESIGNS = {
-  auge: "Magisches Auge", kofferradio: "Kofferradio", kassette: "Kassette",
-  plattencover: "Plattencover", anzeigetafel: "Anzeigetafel",
-};
 $("#designs").append(...Object.entries(DESIGNS).map(([id, name]) =>
   h("div", {},
     h("label", {},
@@ -1118,7 +1114,7 @@ $("#designs").append(...Object.entries(DESIGNS).map(([id, name]) =>
     h("a", { href: `/?design=${id}`, target: "_blank", "aria-label": `Vorschau von ${name}` }, "Vorschau"))));
 
 $("#designs").addEventListener("change", async ({ target }) => {
-  const saved = await run(() => api("PUT", "/api/settings", { design: target.value }), `Design „${DESIGNS[target.value]}“ gespeichert`);
+  const saved = await run(() => api("PUT", "/api/settings", { design: target.value }), `„${DESIGNS[target.value]}“ ist jetzt das Standard-Design`);
   if (saved) cfg = saved;
   for (const input of $("#designs").querySelectorAll("input")) input.checked = input.value === cfg.design;
 });

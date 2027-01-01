@@ -181,6 +181,7 @@ def test_existing_database_is_upgraded(tmp_path, monkeypatch):
     )
     old = re.sub(r"    (minutes|intro_id|pure|intro_due) .*\n", "", old)
     old = re.sub(r",\n    planned .*\n    front .*\n", "\n", old)
+    old = re.sub(r",\n    design TEXT .*\n", "\n", old)
     old = re.sub(r",\n    device TEXT, .*\n    last_seen .*\n    app .*\n", "\n", old)
     assert not any(
         column in old
@@ -193,6 +194,7 @@ def test_existing_database_is_upgraded(tmp_path, monkeypatch):
             "device TEXT",
             "last_seen",
             "    app ",
+            "design",
         )
     )
     con = sqlite3.connect(tmp_path / "radio.db")
@@ -214,6 +216,7 @@ def test_existing_database_is_upgraded(tmp_path, monkeypatch):
             == 0
         )
         assert not con.execute("SELECT minutes, intro_id, pure, intro_due FROM sets").fetchall()
+        assert not con.execute("SELECT design FROM users").fetchall()
         assert con.execute("SELECT count(*) FROM wishes, invites").fetchone()[0] == 0
 
 

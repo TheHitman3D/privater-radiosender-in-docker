@@ -24,6 +24,7 @@ class User:
     name: str
     role: str
     stream_key: str
+    design: str | None = None
     via: str = "session"
 
     def can(self, role: str) -> bool:
@@ -46,7 +47,7 @@ _DUMMY_HASH = hash_password(secrets.token_hex(8))
 
 
 def _user(row, **overrides) -> User:
-    fields = {k: row[k] for k in ("id", "name", "role", "stream_key")}
+    fields = {k: row[k] for k in ("id", "name", "role", "stream_key", "design")}
     return User(**{**fields, **overrides})
 
 

@@ -268,12 +268,36 @@ def test_design_can_be_chosen_and_previewed(login, server):
         assert "/designs/kassette/" in text and "quatsch" not in text and '"><script>' not in text
 
 
+def test_everyone_has_their_own_design(login, server):
+    admin, oma, phone, opa = login("admin"), login("oma"), login("oma"), login("dj")
+
+    def seen(client):
+        design = client.get("/api/now").json()["design"]
+        assert f"/designs/{design}/style.css" in client.get("/").text
+        return design
+
+    assert oma.put("/api/me/design", json={"design": "kassette"}).status_code == 204
+    assert [seen(c) for c in (oma, phone, admin, opa)] == ["kassette", "kassette", "auge", "auge"]
+    # Der Standard gilt nur, wo nichts gewählt ist
+    assert admin.put("/api/settings", json={"design": "plattencover"}).is_success
+    assert [seen(c) for c in (oma, admin, opa)] == ["kassette", "plattencover", "plattencover"]
+    assert admin.put("/api/me/design", json={"design": "auge"}).status_code == 204
+    assert (seen(admin), admin.get("/api/settings").json()["design"]) == ("auge", "plattencover")
+    assert "/designs/plattencover/" in server.get("/login").text
+
+    assert oma.put("/api/me/design", json={"design": "../../etc"}).status_code == 422
+    assert server.put("/api/me/design", json={"design": "auge"}).status_code == 401
+    with db.connect() as con:  # ein Design, das es nicht mehr gibt
+        con.execute("UPDATE users SET design = 'weg' WHERE name = 'oma'")
+    assert seen(oma) == "plattencover"
+
+
 @pytest.mark.parametrize("design", settings.DESIGNS)
 def test_every_design_is_complete(server, design):
     css = server.get(f"/static/designs/{design}/style.css").text
     for file in {"cover.png", "preview.png", *re.findall(r"url\(([^)]+)\)", css)}:
         assert server.get(f"/static/designs/{design}/{file}").status_code == 200, file
-    assert f' {design}: "' in (STATIC / "admin.js").read_text()  # steht zur Auswahl
+    assert f' {design}: "' in (STATIC / "common.js").read_text()  # steht zur Auswahl
 
 
 def test_storage_per_song_and_in_total(login, add_track):

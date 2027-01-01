@@ -12,7 +12,8 @@ CREATE TABLE IF NOT EXISTS users (
     pw_hash TEXT NOT NULL,
     role TEXT NOT NULL CHECK (role IN ('listener', 'dj', 'admin')),
     stream_key TEXT NOT NULL UNIQUE,
-    created_at REAL NOT NULL
+    created_at REAL NOT NULL,
+    design TEXT  -- selbst ausgesucht; NULL = das Standard-Design aus den Einstellungen
 );
 CREATE TABLE IF NOT EXISTS sessions (
     token_hash TEXT PRIMARY KEY,
@@ -166,6 +167,7 @@ def init() -> None:
         con.executescript(SCHEMA)
         # Spalten, die älteren Datenbanken noch fehlen
         for table, column, kind in (
+            ("users", "design", "TEXT"),
             ("tracks", "round_done", "INTEGER NOT NULL DEFAULT 0"),
             ("queue", "planned", "INTEGER NOT NULL DEFAULT 0"),
             ("queue", "front", "INTEGER NOT NULL DEFAULT 0"),

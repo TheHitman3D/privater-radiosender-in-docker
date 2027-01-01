@@ -21,6 +21,7 @@
     <div class="account">
       <nav>
         <a href="/admin" id="to-admin" hidden>Verwaltung</a>
+        <button class="text" id="open-designs">Design</button>
         <button class="text" id="logout" hidden>Abmelden</button>
       </nav>
       <p class="tagline" id="who"></p>
@@ -73,9 +74,16 @@
     </div>
   </main>
   <div class="preview" id="preview" hidden>
-    <p>Das ist nur eine Vorschau. Deine Hörer sehen dieses Design noch nicht.</p>
-    <button id="take-design">Design übernehmen</button>
+    <p>Das ist nur eine Vorschau.</p>
+    <button id="take-design">Als Standard-Design übernehmen</button>
   </div>
+  <dialog class="wardrobe" id="wardrobe" aria-labelledby="wardrobe-title">
+    <h2 id="wardrobe-title">Dein Design</h2>
+    <p class="dim">Nur du siehst es, auf allen Geräten, auf denen du angemeldet bist.</p>
+    <div class="designs" id="designs"></div>
+    <p class="error" id="design-error" role="alert"></p>
+    <form method="dialog"><button class="outline">Fertig</button></form>
+  </dialog>
   <audio id="audio" preload="none"></audio>
 </body>
 </html>

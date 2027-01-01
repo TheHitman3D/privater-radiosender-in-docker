@@ -91,6 +91,20 @@ button:disabled { opacity: .55; cursor: default; }
   .below .wishes { order: -1; }
 }
 
+/* Auswahl des eigenen Designs */
+.wardrobe { width: min(46rem, calc(100vw - 2rem)); max-height: calc(100dvh - 2rem); padding: 1.5rem; border: 1px solid var(--glass-line); border-radius: 8px; background: var(--glass); color: var(--lit); }
+.wardrobe::backdrop { background: rgb(0 0 0 / .6); }
+.wardrobe h2 { margin-bottom: .25rem; }
+.wardrobe .error { min-height: 0; margin-top: .75rem; }
+.wardrobe form { text-align: right; }
+.designs { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(11rem, 45%), 1fr)); gap: 1.25rem 1rem; margin-top: 1.25rem; }
+.designs label { display: grid; gap: .5rem; cursor: pointer; position: relative; }
+.designs img { width: 100%; height: auto; display: block; border-radius: 6px; box-shadow: 0 0 0 1px var(--field-line); }
+.designs label:hover img { box-shadow: 0 0 0 2px var(--lit); }
+.designs input:checked + img { box-shadow: 0 0 0 3px var(--glass), 0 0 0 6px var(--lit); }
+.designs input:focus-visible + img { outline: 3px solid var(--focus); outline-offset: 7px; }
+.designs input:checked ~ span { font-weight: 600; }
+
 /* Vorschau eines Designs, nur für Admins. Eigene Farben, damit sie in jedem Design lesbar ist. */
 .preview { position: fixed; inset: auto 0 0; z-index: 5; display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: .6rem 1.25rem; padding: .9rem 1.25rem; background: #f5f7f3; color: #16201b; font: 400 1rem/1.4 "Barlow", system-ui, sans-serif; box-shadow: 0 -2px 16px rgb(0 0 0 / .35); }
 .preview button { background: #0b6b41; color: #fff; border: 0; border-radius: 4px; padding: .55rem 1rem; font: inherit; font-weight: 600; }

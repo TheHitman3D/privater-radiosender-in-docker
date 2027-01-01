@@ -30,7 +30,7 @@ Sobald der erste Titel hochgeladen ist, geht der Sender los.
 | **Klang** | Alle Titel werden auf gleiche Lautheit gebracht (−16 LUFS), Stille am Anfang und Ende entfällt, Musik wird überblendet. |
 | **Liedwünsche** | Auf der Hörerseite Interpret und Titel angeben, auf Wunsch mit YouTube-Link. Der Admin entscheidet unter *Sendung*: „Als Nächstes“ spielt das Lied direkt nach dem laufenden, „Einreihen“ stellt es hinten an, oder er lehnt ab. Fehlt das Lied im Pool, wird es von YouTube geholt, ohne Link wählt der Admin aus den Suchtreffern. |
 | **Einladen per Link** | Unter *Zugänge* einen Link für eine Person erstellen. Er funktioniert einmal, schaltet genau ein Gerät ohne Passwort frei und verfällt ungenutzt nach 7 Tagen. Jedes weitere Gerät braucht einen neuen Link, verlorene Geräte lassen sich einzeln sperren. |
-| **Designs** | Fünf Designs für Hörerseite und Anmeldung, mit einem Klick umschaltbar unter *Einstellungen*, auch offene Seiten wechseln sofort: Magisches Auge, Kofferradio, Kassette, Plattencover, Anzeigetafel. Das passende Bild erscheint auch auf Sperrbildschirm und Autodisplay. |
+| **Designs** | Magisches Auge, Kofferradio, Kassette, Plattencover, Anzeigetafel. Jeder wählt sein eigenes mit *Design* oben auf der Radioseite, es gilt für das Konto auf allen Geräten. Was die Anmeldung zeigt und alle, die nichts gewählt haben, legt der Admin unter *Einstellungen* als Standard fest. Offene Seiten wechseln sofort. Das passende Bild erscheint auch auf Sperrbildschirm und Autodisplay. |
 | **Rollen** | *Hören*: nur Radio und Liedwünsche, kein Zugang zur Verwaltung. *DJ*: zusätzlich Musik hochladen und einreihen, ohne zu sehen, wer zuhört, was andere hochgeladen oder gewünscht haben und wie voll der Server ist. *Admin*: alles. |
 | **Android-App** | Radio für Handy und Android Auto, mit Titel, Interpret, Bild und Laufzeit auf dem Autodisplay. Anmelden per Einmal-Link oder Passwort. Jedes Telefon steht unter *Zugänge* und lässt sich einzeln sperren. Siehe [android/README.md](android/README.md). |
 | **Andere Geräte** | Stream-Adressen für VLC, Sonos oder Internetradios sind ausgeschaltet, weil man sie weitergeben kann. Unter *Einstellungen* lassen sie sich für DJs und Admins erlauben (auf der Hörerseite unten). Jede spielt dann nur auf einem Gerät gleichzeitig, und ein neues Passwort macht sie ungültig. |
@@ -157,7 +157,7 @@ python -m venv .venv && .venv/bin/pip install -r requirements-dev.txt   # ffmpeg
 | `app/names.py` | Titel und Interpret lesen und vergleichen |
 | `app/wishes.py` | Liedwünsche |
 | `app/lineup.py` | Warteschlange und „Als Nächstes“ |
-| `app/static/designs/` | Designs, je ein Ordner mit `style.css`, `cover.png` und `preview.png`. Ein neues kommt zusätzlich in `Design` (`app/settings.py`) und `DESIGNS` (`admin.js`). |
+| `app/static/designs/` | Designs, je ein Ordner mit `style.css`, `cover.png` und `preview.png`. Ein neues kommt zusätzlich in `Design` (`app/settings.py`) und `DESIGNS` (`common.js`). |
 | `app/ingest.py` | Uploads und YouTube prüfen und einmessen |
 | `app/covers.py` | Bilder zu den Liedern für die App |
 | `app/main.py` | Seiten und API |

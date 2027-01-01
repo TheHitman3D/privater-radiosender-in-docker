@@ -51,4 +51,10 @@ export function clock(seconds) {
   return hours ? `${hours}:${pad(minutes)}:${pad(s % 60)}` : `${minutes}:${pad(s % 60)}`;
 }
 
+/** Ordner unter static/designs */
+export const DESIGNS = {
+  auge: "Magisches Auge", kofferradio: "Kofferradio", kassette: "Kassette",
+  plattencover: "Plattencover", anzeigetafel: "Anzeigetafel",
+};
+
 export const KIND = { music: "Musik", ad: "Werbung", jingle: "Ansage" };

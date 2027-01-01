@@ -1,4 +1,4 @@
-import { $, api, clock, h, KIND } from "./common.js";
+import { $, api, clock, DESIGNS, h, KIND } from "./common.js";
 
 const audio = $("#audio");
 const play = $("#play");
@@ -243,6 +243,34 @@ function wear(design) {
   old.after(sheet);
 }
 
+$("#designs").append(...Object.entries(DESIGNS).map(([id, name]) =>
+  h("label", {},
+    h("input", { type: "radio", name: "design", value: id, className: "sr" }),
+    h("img", { src: `/static/designs/${id}/preview.png`, alt: "", width: 480, height: 304 }),
+    h("span", {}, name))));
+
+function tickDesign() {
+  const { href } = $('link[rel=stylesheet][href*="/designs/"]');
+  for (const input of $("#designs").querySelectorAll("input")) input.checked = href.includes(`/designs/${input.value}/`);
+}
+
+$("#open-designs").hidden = Boolean(preview);
+$("#open-designs").addEventListener("click", () => {
+  $("#design-error").textContent = "";
+  tickDesign();
+  $("#wardrobe").showModal();
+});
+$("#designs").addEventListener("change", async ({ target }) => {
+  $("#design-error").textContent = "";
+  try {
+    await api("PUT", "/api/me/design", { design: target.value });
+    refresh();
+  } catch (error) {
+    $("#design-error").textContent = error.message;
+    tickDesign();
+  }
+});
+
 function recentRow({ title, artist, started_at }) {
   const time = new Date(started_at * 1000).toLocaleTimeString("de", { hour: "2-digit", minute: "2-digit" });
   return h("li", {}, h("time", {}, time), h("span", {}, title, artist && h("span", { className: "by" }, ` – ${artist}`)));
@@ -295,7 +323,7 @@ $("#to-admin").hidden = !me.manages;
 $("#preview").hidden = !preview || me.role !== "admin";
 $("#take-design").addEventListener("click", async () => {
   await api("PUT", "/api/settings", { design: preview });
-  location.href = "/";
+  location.href = "/admin#/einstellungen";
 });
 // Ein per Link freigeschaltetes Gerät käme nach dem Abmelden ohne neuen Link nicht mehr herein.
 $("#logout").hidden = me.via !== "session";

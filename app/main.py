@@ -197,6 +197,13 @@ def me(user: AsListener):
     }  # fmt: skip
 
 
+@app.put("/api/me/design", status_code=204)
+def choose_design(design: Annotated[settings.Design, Body(embed=True)], user: AsListener):
+    """Gilt für dieses Konto auf allen Geräten. Das Standard-Design für alle steht in den Einstellungen."""
+    with db.connect() as con:
+        con.execute("UPDATE users SET design = ? WHERE id = ?", (design, user.id))
+
+
 # --- Seiten ----------------------------------------------------------------------------------
 
 
@@ -204,11 +211,16 @@ def page(name: str) -> FileResponse:
     return FileResponse(STATIC / name, headers={"Cache-Control": "no-cache"})
 
 
-def styled_page(name: str, request: Request) -> HTMLResponse:
-    """Setzt das eingestellte Design ein. Mit ?design=… lässt sich jedes vorab ansehen."""
+def design_for(user: User | None) -> str:
+    """Das selbst gewählte Design, sonst der Standard."""
+    return user.design if user and user.design in settings.DESIGNS else settings.load().design
+
+
+def styled_page(name: str, request: Request, user: User | None = None) -> HTMLResponse:
+    """Setzt das Design ein. Mit ?design=… lässt sich jedes vorab ansehen."""
     design = request.query_params.get("design")
     if design not in settings.DESIGNS:
-        design = settings.load().design
+        design = design_for(user)
     html = (STATIC / name).read_text("utf-8").replace("/designs/auge/", f"/designs/{design}/")
     return HTMLResponse(html, headers={"Cache-Control": "no-cache"})
 
@@ -218,7 +230,7 @@ def listen_page(request: Request):
     user = find_user(request)
     if not user:
         return RedirectResponse("/login", 303)
-    response = styled_page("listen.html", request)
+    response = styled_page("listen.html", request, user)
     if user.via == "link":
         set_session(request, response, request.cookies[COOKIE], config.DEVICE_DAYS)
     return response
@@ -310,7 +322,7 @@ def on_air_json(request: Request, delay: float) -> dict:
 
 
 @app.get("/api/now")
-def now(request: Request, _: AsListener, delay: Annotated[float, Query(ge=0, le=120)] = LISTENER_DELAY):
+def now(request: Request, user: AsListener, delay: Annotated[float, Query(ge=0, le=120)] = LISTENER_DELAY):
     """`delay` ist der Verzug des Hörers in Sekunden. Die App kennt ihren genau, der Browser nicht."""
     with db.connect() as con:
         recent = con.execute(
@@ -318,7 +330,10 @@ def now(request: Request, _: AsListener, delay: Annotated[float, Query(ge=0, le=
             "ORDER BY id DESC LIMIT 11",
             (time.time() - delay,),
         ).fetchall()
-    return {**station(), **on_air_json(request, delay), "recent": [dict(r) for r in recent]}
+    return {
+        **station(), "design": design_for(user),
+        **on_air_json(request, delay), "recent": [dict(r) for r in recent],
+    }  # fmt: skip
 
 
 @app.get("/api/tracks/{track_id}/cover")
