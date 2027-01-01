@@ -1,4 +1,4 @@
-"""Sendeplan: Ansagen und Werbung zu festen Uhrzeiten oder direkt vor einem bestimmten Lied."""
+"""Sendeplan: Ansagen und Werbung zu festen Uhrzeiten oder direkt vor oder nach einem bestimmten Lied."""
 
 import datetime as dt
 
@@ -46,9 +46,10 @@ def end_of(start: float, until: str) -> float:
     return end if end > start else _at(day + dt.timedelta(days=1), until)
 
 
-def spots_before(con, song_id: int) -> list[int]:
+def spots(con, rule: str, song_id: int) -> list[int]:
+    """Was direkt vor (`before`) oder nach (`after`) diesem Lied laufen soll."""
     rows = con.execute(
-        "SELECT track_id FROM schedules WHERE rule = 'before' AND before_id = ? ORDER BY id", (song_id,)
+        "SELECT track_id FROM schedules WHERE rule = ? AND song_id = ? ORDER BY id", (rule, song_id)
     )
     return [r["track_id"] for r in rows]
 

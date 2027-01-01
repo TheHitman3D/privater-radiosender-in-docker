@@ -48,7 +48,8 @@ def get_item(track_id: int) -> Item | None:
 
 
 class Rotation:
-    """Reihenfolge: gewünschte Spots, fälliger Werbeblock, dann Musik (Wunschtitel, laufendes Set, Pool).
+    """Reihenfolge: die geplante Ansage nach dem letzten Lied, gewünschte Spots, fälliger Werbeblock, dann
+    Musik (Wunschtitel, laufendes Set, Pool).
 
     Vor der Musik läuft die für dieses Lied geplante Ansage, sonst eine fällige aus der Rotation. Ein Lied mit
     „Als Nächstes“ kommt vor fälliger Werbung und Ansagen; die folgen direkt danach. Während eines Sets, das
@@ -61,6 +62,7 @@ class Rotation:
         self.last_ads_at = clock()
         self.ad_block: deque[int] = deque()
         self.last_artist = ""
+        self.follow_up: deque[int] = deque()  # gehört direkt hinter das laufende Lied
         self.pending: deque[int] = deque()  # gehört direkt hinter die laufende Ansage
         self.drawn: set[int] = set()  # aus dem Topf gezogen, aber noch nicht gelaufen
         self.chosen: set[int] = set()  # letzte eigene Musikauswahl samt ihrer Ansagen, noch nicht gelaufen
@@ -77,9 +79,10 @@ class Rotation:
             at_once = con.execute("SELECT 1 FROM queue WHERE front LIMIT 1").fetchone()
             if at_once:
                 self._forget_chosen()
-            while self.pending:
-                if item := self._item(con, self.pending.popleft()):
-                    return item
+            for waiting in (self.follow_up, self.pending):
+                while waiting:
+                    if item := self._item(con, waiting.popleft()):
+                        return item
             if queued and queued["kind"] != "music":
                 return self._take_queued(con, queued)
             # Ein schon angefangener Werbeblock läuft aber zu Ende.
@@ -89,7 +92,7 @@ class Rotation:
             song, planned = (
                 (_item(queued), []) if queued else self._from_set(con) or (self._from_pool(con), [])
             )
-            planned += schedule.spots_before(con, song.track_id) if song else []
+            planned += schedule.spots(con, "before", song.track_id) if song else []
             self.chosen = {song.track_id, *planned} if song and not queued else set()
             if not planned and not at_once and not pure and (jingle := self._due_jingle(con, cfg)):
                 if song and not queued:  # sonst bleibt es solange in der Warteschlange
@@ -181,6 +184,9 @@ class Rotation:
         extra = item.track_id not in self.drawn  # von Hand oder nach Plan: zählt als Los dieser Runde
         self.drawn.discard(item.track_id)
         with db.connect() as con:
+            if item.kind == "music":
+                # Was vom vorigen Lied noch aussteht, entfällt: Hinter einem anderen wäre es falsch.
+                self.follow_up = deque(schedule.spots(con, "after", item.track_id))
             con.execute(
                 "UPDATE tracks SET last_played = ?, play_count = play_count + 1, "
                 "round_done = round_done OR ? WHERE id = ?",
@@ -215,7 +221,7 @@ class Rotation:
             if not (found := self._from_set(con)):
                 return None
             song, planned = found
-            planned += schedule.spots_before(con, song.track_id)
+            planned += schedule.spots(con, "before", song.track_id)
             if not planned:
                 return song
             waiting, self.pending = self.pending, deque()

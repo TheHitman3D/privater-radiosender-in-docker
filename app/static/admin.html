@@ -123,7 +123,7 @@
         <h1>Sendeplan</h1>
         <button class="solid" id="add-plan">Termin anlegen</button>
       </div>
-      <p class="dim">Ansagen und Werbung zu einer festen Uhrzeit oder immer direkt vor einem bestimmten Lied.
+      <p class="dim">Ansagen und Werbung zu einer festen Uhrzeit oder immer direkt vor oder nach einem bestimmten Lied.
         Soll etwas nur nach Plan laufen, nimm unten das Häkchen „in Rotation“ weg.</p>
       <p class="error server-clock"></p>
       <ul class="list" id="plan-list"></ul>
@@ -214,6 +214,7 @@
       <label><input type="radio" name="when" value="days"><span>Regelmäßig</span></label>
       <label><input type="radio" name="when" value="date"><span>Einmalig</span></label>
       <label><input type="radio" name="when" value="before"><span>Vor einem Lied</span></label>
+      <label><input type="radio" name="when" value="after"><span>Nach einem Lied</span></label>
     </fieldset>
     <fieldset class="days" data-when="days">
       <legend>Wochentage</legend>
@@ -226,8 +227,8 @@
       <option value="next">Nach dem laufenden Titel</option>
     </select></label>
     <p class="dim" data-when="days date" id="plan-mode-hint"></p>
-    <label data-when="before">Lied suchen <input type="search" id="plan-search" autocomplete="off"></label>
-    <select data-when="before" name="before_id" size="7" aria-label="Lied"></select>
+    <label data-when="before after">Lied suchen <input type="search" id="plan-search" autocomplete="off"></label>
+    <select data-when="before after" name="song_id" size="7" aria-label="Lied"></select>
     <p class="error" role="alert"></p>
     <div class="row end"><button type="button" id="plan-cancel">Abbrechen</button><button class="solid" value="ok">Speichern</button></div>
   </form></dialog>

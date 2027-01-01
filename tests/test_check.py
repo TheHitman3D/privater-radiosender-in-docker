@@ -149,8 +149,13 @@ def test_cleaning_up_keeps_sets_plans_and_queue_intact(store, run_check, add_tra
             [(1, other, 0), (1, drop, 1), (2, keep, 0), (2, drop, 1)],
         )
         con.executemany(
-            "INSERT INTO schedules (track_id, rule, before_id) VALUES (?, 'before', ?)",
-            [(spots[0], keep), (spots[0], drop), (spots[1], drop)],
+            "INSERT INTO schedules (track_id, rule, song_id) VALUES (?, ?, ?)",
+            [
+                (spots[0], "before", keep),
+                (spots[0], "before", drop),
+                (spots[0], "after", drop),
+                (spots[1], "before", drop),
+            ],
         )
         file = con.execute("SELECT file FROM tracks WHERE id = ?", (drop,)).fetchone()["file"]
     assert run_check().status()["groups"]
@@ -167,8 +172,12 @@ def test_cleaning_up_keeps_sets_plans_and_queue_intact(store, run_check, add_tra
         assert [r["track_id"] for r in con.execute("SELECT track_id FROM queue")] == [keep]
         rows = con.execute("SELECT set_id, track_id FROM set_tracks ORDER BY set_id, position").fetchall()
         assert [tuple(r) for r in rows] == [(1, other), (1, keep), (2, keep)]
-        rows = con.execute("SELECT track_id, before_id FROM schedules ORDER BY track_id").fetchall()
-        assert [tuple(r) for r in rows] == [(spots[0], keep), (spots[1], keep)]
+        rows = con.execute("SELECT track_id, rule, song_id FROM schedules ORDER BY track_id, rule").fetchall()
+        assert [tuple(r) for r in rows] == [
+            (spots[0], "after", keep),
+            (spots[0], "before", keep),
+            (spots[1], "before", keep),
+        ]
     assert not (config.MEDIA_DIR / file).exists()
     assert run_check().status()["groups"] == []  # „Lied“ gibt es jetzt zweimal, aber das ist so gewollt
 

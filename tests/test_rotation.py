@@ -183,7 +183,7 @@ def test_announcement_on_air_keeps_its_song(play, add_track, configure):
     song, wish = add_track(title="Lied"), add_track(title="Wunsch", enabled=0)
     spot = add_track("jingle", title="Intro", enabled=0)
     with db.connect() as con:
-        con.execute("INSERT INTO schedules (track_id, rule, before_id) VALUES (?, 'before', ?)", (spot, song))
+        con.execute("INSERT INTO schedules (track_id, rule, song_id) VALUES (?, 'before', ?)", (spot, song))
     assert titles(play(1)) == ["Intro"]
     play_first(wish)
     assert titles(play(2)) == ["Lied", "Wunsch"]

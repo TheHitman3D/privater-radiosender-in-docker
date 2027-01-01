@@ -23,7 +23,7 @@ Sobald der erste Titel hochgeladen ist, geht der Sender los.
 | **Musikpool** | MP3, M4A/AAC, FLAC, WAV, OGG, Opus, WMA, AIFF, WebM/MP4 hochladen oder einen YouTube-Link übernehmen. Gespielt wird zufällig aus der Hälfte, die am längsten nicht lief. |
 | **Grenzen** | Höchstlänge für Musik (Standard 10 Minuten) und für Spots (2 Minuten), dazu eine maximale Dateigröße. Gemessen wird die echte Länge, nicht die Angabe im Dateikopf. |
 | **Ansagen und Werbung** | Automatisch (Ansage alle *n* Titel, Werbeblock alle *n* Minuten) oder per Knopfdruck: über die Musik gelegt, sofort oder nach dem laufenden Titel. Aus der Rotation wird gezogen wie aus einem Lostopf: zufällig, aber jeder Spot kommt einmal dran, bevor sich einer wiederholt. Ohne Haken bei „in Rotation“ läuft ein Spot nur auf Knopfdruck oder nach Plan. |
-| **Sendeplan** | Spots zu festen Uhrzeiten (an Wochentagen oder einmalig) oder immer direkt vor einem bestimmten Lied. Es gilt die Uhr des Servers, die Zeitzone steht in der `.env` unter `TZ`. Termine, während der Sender aus war, werden nicht nachgeholt. |
+| **Sendeplan** | Spots zu festen Uhrzeiten (an Wochentagen oder einmalig) oder immer direkt vor oder nach einem bestimmten Lied. Es gilt die Uhr des Servers, die Zeitzone steht in der `.env` unter `TZ`. Termine, während der Sender aus war, werden nicht nachgeholt. |
 | **Sets** | Eigener Mix, der statt des Zufallsprogramms läuft: an Wochentagen, einmalig oder auf Knopfdruck, gemischt oder in fester Reihenfolge, für eine Dauer wie 2 Stunden, bis zu einer Uhrzeit oder einmal durch. Auf Wunsch mit eigener Ansage am Anfang und so lange ohne Werbung und andere Ansagen. Lieder ohne Haken bei „in Rotation“ laufen nur in ihren Sets. Nach einem Neustart geht das Set an derselben Stelle weiter. |
 | **Doppelte Lieder** | Ein Knopf im Musikpool vergleicht alle Lieder am Klang und am Namen und schlägt vor, was weg kann. Gelöscht wird nur nach Bestätigung, in Sets und Sendeplan rückt der behaltene Titel nach. Dazu kommen Vorschläge für unsaubere Namen wie „(Official Video)“. Neue Uploads werden sofort verglichen. |
 | **Speicherplatz** | Unter *Musik* steht, wie viel Platz Lieder und Spots belegen, wie viel auf dem Server frei ist und für wie viele Lieder das etwa reicht. Jeder Titel zeigt seine Größe, die Liste lässt sich danach sortieren. |
@@ -151,7 +151,7 @@ python -m venv .venv && .venv/bin/pip install -r requirements-dev.txt   # ffmpeg
 |---|---|
 | `app/engine.py` | Mischer, MP3-Kodierer und Verteilung an die Hörer |
 | `app/rotation.py` | entscheidet, was als Nächstes läuft |
-| `app/schedule.py` | Sendeplan: Uhrzeiten und „vor einem Lied“ |
+| `app/schedule.py` | Sendeplan: Uhrzeiten und „vor/nach einem Lied“ |
 | `app/sets.py` | Sets: Start, Reihenfolge, Ende |
 | `app/check.py`, `app/fingerprint.py` | doppelte Lieder finden und aufräumen, Vergleich am Klang |
 | `app/names.py` | Titel und Interpret lesen und vergleichen |

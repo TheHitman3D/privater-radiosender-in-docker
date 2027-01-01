@@ -122,6 +122,9 @@ main > section > h1:not(:first-child) { margin-top: 2.5rem; }
 #edit-plan { width: min(32rem, calc(100vw - 2rem)); }
 dialog .segmented { width: fit-content; }
 dialog .segmented span { padding-inline: clamp(.45rem, 2.4vw, .8rem); white-space: nowrap; }
+@media (max-width: 35rem) {
+  #edit-plan .segmented { display: grid; grid-template-columns: 1fr 1fr; width: 100%; text-align: center; }
+}
 #edit-plan select[size] { width: 100%; padding: .25rem; }
 #edit-plan option { padding: .2rem .35rem; }
 .days { border: 0; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: .4rem; }

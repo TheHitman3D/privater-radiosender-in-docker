@@ -256,7 +256,7 @@ def test_set_waits_for_the_song_and_replaces_what_was_already_chosen(radio, add_
     with db.connect() as con:
         con.execute("INSERT INTO queue (track_id) VALUES (?)", (running,))
         con.execute(
-            "INSERT INTO schedules (track_id, rule, before_id) VALUES (?, 'before', ?)", (intro, chosen)
+            "INSERT INTO schedules (track_id, rule, song_id) VALUES (?, 'before', ?)", (intro, chosen)
         )
     assert set(radio.run("2026-12-31T19:59:55")) == {400}
     assert radio.upnext.item.track_id == intro  # kurz vor dem Ende schon ausgesucht
@@ -292,7 +292,7 @@ def test_intro_of_the_first_song_comes_first(radio, add_track, make_set):
     song = add_track(real=True, seconds=20, freq=1000, enabled=0)
     make_set([song], mode="now")
     with db.connect() as con:
-        con.execute("INSERT INTO schedules (track_id, rule, before_id) VALUES (?, 'before', ?)", (spot, song))
+        con.execute("INSERT INTO schedules (track_id, rule, song_id) VALUES (?, 'before', ?)", (spot, song))
     heard = radio.run("2026-12-31T20:00:10")
     assert [f for i, f in enumerate(heard) if not i or f != heard[i - 1]] == [400, 1500, 1000]
 

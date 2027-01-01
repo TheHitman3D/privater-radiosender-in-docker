@@ -61,16 +61,16 @@ CREATE TABLE IF NOT EXISTS queue (
     planned INTEGER NOT NULL DEFAULT 0,  -- Spot nach dem laufenden Titel, vor allen Liedern
     front INTEGER NOT NULL DEFAULT 0  -- „Als Nächstes“: je höher, desto früher
 );
--- Fester Plan für Ansagen und Werbung: zu einer Uhrzeit oder immer vor einem bestimmten Lied.
+-- Fester Plan für Ansagen und Werbung: zu einer Uhrzeit oder immer vor oder nach einem bestimmten Lied.
 CREATE TABLE IF NOT EXISTS schedules (
     id INTEGER PRIMARY KEY,
     track_id INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
-    rule TEXT NOT NULL CHECK (rule IN ('time', 'before')),
+    rule TEXT NOT NULL CHECK (rule IN ('time', 'before', 'after')),
     time TEXT,      -- HH:MM, Uhr des Servers
     days TEXT,      -- Wochentage wie „0126“ (0 = Montag)
     date TEXT,      -- JJJJ-MM-TT statt der Wochentage, wenn es nur einmal laufen soll
     mode TEXT CHECK (mode IN ('over', 'now', 'next')),
-    before_id INTEGER REFERENCES tracks(id) ON DELETE CASCADE
+    song_id INTEGER REFERENCES tracks(id) ON DELETE CASCADE  -- bei before und after
 );
 -- Feste Auswahl an Liedern, die zu einer Uhrzeit statt des Zufallsprogramms läuft, siehe sets.py
 CREATE TABLE IF NOT EXISTS sets (
@@ -145,11 +145,24 @@ def connect():
         con.close()
 
 
+def _columns(con, table: str) -> set[str]:
+    return {r["name"] for r in con.execute(f"PRAGMA table_info({table})")}
+
+
 def init() -> None:
     for d in (config.DATA_DIR, config.MEDIA_DIR, config.TMP_DIR):
         d.mkdir(parents=True, exist_ok=True)
     with connect() as con:
         con.execute("PRAGMA journal_mode = WAL")
+        if "before_id" in _columns(con, "schedules"):
+            # „Nach einem Lied“ gab es noch nicht. Die Liste erlaubter Werte kann SQLite nur mit einer neuen
+            # Tabelle ändern; alles in einer Transaktion, damit kein Termin verloren geht.
+            con.executescript(
+                f"BEGIN; ALTER TABLE schedules RENAME TO old_schedules; {SCHEMA}"
+                "INSERT INTO schedules (id, track_id, rule, time, days, date, mode, song_id) "
+                "SELECT id, track_id, rule, time, days, date, mode, before_id FROM old_schedules; "
+                "DROP TABLE old_schedules; COMMIT;"
+            )
         con.executescript(SCHEMA)
         # Spalten, die älteren Datenbanken noch fehlen
         for table, column, kind in (
@@ -164,5 +177,5 @@ def init() -> None:
             ("sessions", "last_seen", "REAL"),
             ("sessions", "app", "INTEGER NOT NULL DEFAULT 0"),
         ):
-            if column not in {r["name"] for r in con.execute(f"PRAGMA table_info({table})")}:
+            if column not in _columns(con, table):
                 con.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")

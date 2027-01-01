@@ -128,8 +128,8 @@ def _facts(con) -> dict[int, dict]:
         }  # fmt: skip
     for r in con.execute("SELECT st.track_id, s.name FROM set_tracks st JOIN sets s ON s.id = st.set_id"):
         tracks[r["track_id"]]["sets"].append(r["name"])
-    for r in con.execute("SELECT before_id FROM schedules WHERE before_id IS NOT NULL"):
-        tracks[r["before_id"]]["spots"] += 1
+    for r in con.execute("SELECT song_id FROM schedules WHERE song_id IS NOT NULL"):
+        tracks[r["song_id"]]["spots"] += 1
     return tracks
 
 
@@ -215,8 +215,8 @@ def _replace(con, old: dict, new: dict) -> None:
     # Was es beim neuen schon gibt, bleibt am alten hängen und verschwindet mit ihm.
     con.execute("UPDATE OR IGNORE set_tracks SET track_id = :new WHERE track_id = :old", pair)
     con.execute(
-        "UPDATE schedules SET before_id = :new WHERE before_id = :old "
-        "AND track_id NOT IN (SELECT track_id FROM schedules WHERE before_id = :new)",
+        "UPDATE schedules SET song_id = :new WHERE song_id = :old "
+        "AND (track_id, rule) NOT IN (SELECT track_id, rule FROM schedules WHERE song_id = :new)",
         pair,
     )
     if not new["artist"] and old["artist"]:

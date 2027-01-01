@@ -227,11 +227,15 @@ def test_schedule_api(login, add_track):
     good = {"track_id": spot, "rule": "time", "time": "23:59", "days": [6, 0], "mode": "over"}
     assert dj.post("/api/schedules", json=good).status_code == 403
     plan = admin.post("/api/schedules", json=good).json()["id"]
-    before = admin.post("/api/schedules", json={"track_id": spot, "rule": "before", "before_id": song})
-    assert before.status_code == 201
+    for rule in ("before", "after"):
+        body = {"track_id": spot, "rule": rule, "song_id": song}
+        assert admin.post("/api/schedules", json=body).status_code == 201
     entries = admin.get("/api/schedules").json()["entries"]
     assert (entries[0]["days"], entries[0]["next_run"][11:]) == ([0, 6], "23:59")
-    assert (entries[1]["before_title"], entries[1]["next_run"]) == ("Lied", None)
+    assert [(e["rule"], e["song_title"], e["next_run"]) for e in entries[1:]] == [
+        ("before", "Lied", None),
+        ("after", "Lied", None),
+    ]
 
     once = {"track_id": spot, "rule": "time", "time": "00:00", "date": "2099-01-01", "mode": "now"}
     assert admin.put(f"/api/schedules/{plan}", json=once).status_code == 204
@@ -239,7 +243,7 @@ def test_schedule_api(login, add_track):
     assert admin.put("/api/schedules/999", json=once).status_code == 404
 
     for change in [{"time": "24:00"}, {"time": None}, {"date": "2020-01-01"}, {"date": None}, {"track_id": song},
-                   {"mode": "laut"}, {"rule": "before"}, {"rule": "before", "before_id": spot}]:  # fmt: skip
+                   {"mode": "laut"}, {"rule": "after"}, {"rule": "before", "song_id": spot}]:  # fmt: skip
         assert admin.post("/api/schedules", json={**once, **change}).status_code == 422, change
 
     assert admin.delete(f"/api/tracks/{song}").status_code == 204

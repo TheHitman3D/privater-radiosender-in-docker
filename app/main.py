@@ -669,24 +669,24 @@ class Times(BaseModel):
 
 
 class Plan(Times):
-    """Entweder zu einer Uhrzeit oder immer vor einem Lied."""
+    """Entweder zu einer Uhrzeit oder immer vor oder nach einem Lied."""
 
     track_id: int
-    rule: Literal["time", "before"]
+    rule: Literal["time", "before", "after"]
     mode: Literal["over", "now", "next"] = "over"
-    before_id: int | None = None
+    song_id: int | None = None
 
     def row(self) -> dict:
         """Prüft den Plan und liefert die Spalten für die Datenbank."""
-        kinds = {i: item.kind for i in (self.track_id, self.before_id) if i and (item := get_item(i))}
+        kinds = {i: item.kind for i in (self.track_id, self.song_id) if i and (item := get_item(i))}
         if kinds.get(self.track_id, "music") == "music":
             raise HTTPException(422, "Bitte eine Ansage oder Werbung auswählen.")
-        row = dict.fromkeys(("time", "days", "date", "mode", "before_id"))
+        row = dict.fromkeys(("time", "days", "date", "mode", "song_id"))
         row |= {"track_id": self.track_id, "rule": self.rule}
-        if self.rule == "before":
-            if kinds.get(self.before_id) != "music":
-                raise HTTPException(422, "Bitte das Lied auswählen, vor dem die Ansage laufen soll.")
-            return row | {"before_id": self.before_id}
+        if self.rule != "time":
+            if kinds.get(self.song_id) != "music":
+                raise HTTPException(422, "Bitte das Lied auswählen, zu dem die Ansage gehört.")
+            return row | {"song_id": self.song_id}
         return row | self.columns() | {"mode": self.mode}
 
 
@@ -700,8 +700,8 @@ def schedules(_: AsAdmin):
     now = time.time()
     with db.connect() as con:
         rows = con.execute(
-            "SELECT s.*, t.title, b.title AS before_title, b.artist AS before_artist FROM schedules s "
-            "JOIN tracks t ON t.id = s.track_id LEFT JOIN tracks b ON b.id = s.before_id "
+            "SELECT s.*, t.title, m.title AS song_title, m.artist AS song_artist FROM schedules s "
+            "JOIN tracks t ON t.id = s.track_id LEFT JOIN tracks m ON m.id = s.song_id "
             "ORDER BY s.rule DESC, s.time, s.id"
         ).fetchall()
     entries = []
@@ -716,8 +716,8 @@ def schedules(_: AsAdmin):
 def add_schedule(body: Plan, _: AsAdmin):
     with db.connect() as con:
         cur = con.execute(
-            "INSERT INTO schedules (track_id, rule, time, days, date, mode, before_id) "
-            "VALUES (:track_id, :rule, :time, :days, :date, :mode, :before_id)",
+            "INSERT INTO schedules (track_id, rule, time, days, date, mode, song_id) "
+            "VALUES (:track_id, :rule, :time, :days, :date, :mode, :song_id)",
             body.row(),
         )
     return {"id": cur.lastrowid}
@@ -728,7 +728,7 @@ def edit_schedule(plan_id: int, body: Plan, _: AsAdmin):
     with db.connect() as con:
         cur = con.execute(
             "UPDATE schedules SET track_id = :track_id, rule = :rule, time = :time, days = :days, "
-            "date = :date, mode = :mode, before_id = :before_id WHERE id = :id",
+            "date = :date, mode = :mode, song_id = :song_id WHERE id = :id",
             {**body.row(), "id": plan_id},
         )
     if not cur.rowcount:

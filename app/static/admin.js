@@ -497,13 +497,13 @@ async function loadPlans() {
   if (!plan) return;
   checkClock(plan.server_time);
   const rows = plan.entries.map((p) => {
-    const before = p.rule === "before";
-    const what = before
-      ? `Immer vor „${fullTitle({ title: p.before_title, artist: p.before_artist })}“`
+    const bySong = p.rule !== "time";
+    const what = bySong
+      ? `Immer ${p.rule === "before" ? "vor" : "nach"} „${fullTitle({ title: p.song_title, artist: p.song_artist })}“`
       : `${p.date ? day(p.date) : dayNames(p.days)} um ${p.time} Uhr, ${PLAN_MODES[p.mode]}`;
-    const next = before ? "" : !p.next_run ? ", vorbei" : p.date ? "" : `, nächstes Mal ${day(p.next_run)}`;
+    const next = bySong ? "" : !p.next_run ? ", vorbei" : p.date ? "" : `, nächstes Mal ${day(p.next_run)}`;
     return h("li", {},
-      h("div", { className: before || p.next_run ? "what" : "what off" }, h("p", {}, p.title), h("p", {}, what + next)),
+      h("div", { className: bySong || p.next_run ? "what" : "what off" }, h("p", {}, p.title), h("p", {}, what + next)),
       h("div", { className: "actions" },
         h("button", { onclick: () => editPlan(p) }, "Bearbeiten"),
         dangerButton("Löschen", "Wirklich löschen?", () =>
@@ -512,17 +512,19 @@ async function loadPlans() {
   $("#plan-list").replaceChildren(...(rows.length ? rows : [h("li", { className: "dim" }, "Noch nichts geplant.")]));
 }
 
+const isBySong = (when) => when === "before" || when === "after";
+
 function showPlanFields() {
   const { when, mode: how, time } = planForm.elements;
   showWhen(planForm);
-  time.required = when.value !== "before";
+  time.required = !isBySong(when.value);
   $("#plan-mode-hint").textContent = PLAN_HINTS[how.value];
 }
 planForm.addEventListener("change", showPlanFields);
 
 function listPlanSongs() {
-  const select = planForm.elements.before_id;
-  const chosen = select.value || String(planEntry.before_id ?? "");
+  const select = planForm.elements.song_id;
+  const chosen = select.value || String(planEntry.song_id ?? "");
   const found = findMusic($("#plan-search").value).sort(byName);
   select.replaceChildren(...found.map((t) => h("option", { value: t.id }, fullTitle(t))));
   select.value = chosen;
@@ -541,16 +543,16 @@ function editPlan(entry) {
   planForm.reset();
   planForm.querySelector(".error").textContent = "";
   $("#plan-title").textContent = entry.id ? "Termin bearbeiten" : "Termin anlegen";
-  const { track_id, when, days, date, time, mode: how, before_id } = planForm.elements;
+  const { track_id, when, days, date, time, mode: how, song_id } = planForm.elements;
   track_id.replaceChildren(...groups.map(([label, items]) =>
     h("optgroup", { label }, items.map((t) => h("option", { value: t.id }, t.title)))));
   if (entry.track_id) track_id.value = entry.track_id;
-  when.value = entry.rule === "before" ? "before" : entry.date ? "date" : "days";
+  when.value = isBySong(entry.rule) ? entry.rule : entry.date ? "date" : "days";
   for (const box of days) box.checked = !entry.days?.length || entry.days.includes(Number(box.value));
   date.value = entry.date ?? "";
   time.value = entry.time ?? "";
   how.value = entry.mode ?? "over";
-  before_id.replaceChildren();
+  song_id.replaceChildren();
   listPlanSongs();
   showPlanFields();
   planBox.showModal();
@@ -560,9 +562,9 @@ $("#plan-cancel").addEventListener("click", () => planBox.close());
 
 planForm.addEventListener("submit", async (event) => {
   event.preventDefault();
-  const { track_id, when, date, time, mode: how, before_id } = planForm.elements;
-  const body = { track_id: Number(track_id.value), rule: when.value === "before" ? "before" : "time" };
-  if (when.value === "before") body.before_id = Number(before_id.value) || null;
+  const { track_id, when, date, time, mode: how, song_id } = planForm.elements;
+  const body = { track_id: Number(track_id.value), rule: isBySong(when.value) ? when.value : "time" };
+  if (isBySong(when.value)) body.song_id = Number(song_id.value) || null;
   else Object.assign(body, { time: time.value, mode: how.value });
   if (when.value === "days") body.days = chosenDays(planForm);
   if (when.value === "date") body.date = date.value;

@@ -158,6 +158,18 @@ def test_scheduled_spots_run_after_the_song_and_before_wishes(radio, add_track):
     assert [f for i, f in enumerate(heard) if i == 0 or f != heard[i - 1]] == [400, 1500, 2000, 1000]
 
 
+def test_spot_after_a_song_runs_between_it_and_the_next(radio, add_track):
+    song = add_track(real=True, seconds=6, freq=400)
+    spot = add_track("jingle", real=True, seconds=3, freq=1500, enabled=0)
+    with db.connect() as con:
+        con.execute("INSERT INTO schedules (track_id, rule, song_id) VALUES (?, 'after', ?)", (spot, song))
+    queue(song, add_track(real=True, seconds=6, freq=1000))
+    out = radio.run(13)
+    seconds = [out[i * RATE : (i + 1) * RATE] for i in range(13)]
+    heard = [max((400, 1000, 1500), key=lambda f: tone_level(s, f)) for s in seconds]
+    assert [f for i, f in enumerate(heard) if i == 0 or f != heard[i - 1]] == [400, 1500, 1000]
+
+
 def test_spot_waits_for_overlay_at_end_of_song(radio, add_track):
     ad = add_track("ad", real=True, seconds=2, freq=1500)
     queue(add_track(real=True, seconds=6, freq=400), ad)

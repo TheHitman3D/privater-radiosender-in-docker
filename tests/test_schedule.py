@@ -4,9 +4,9 @@ import sqlite3
 
 import pytest
 
-from app import config, db, schedule
+from app import config, db, lineup, schedule
 from app.engine import LISTENER_DELAY
-from app.rotation import Rotation
+from app.rotation import Rotation, get_item
 
 
 class Clock:
@@ -21,11 +21,11 @@ def ts(text):
     return dt.datetime.fromisoformat(text).timestamp()
 
 
-def plan(track_id, rule="time", time="12:00", days="0123456", date=None, mode="over", before_id=None):
+def plan(track_id, rule="time", time="12:00", days="0123456", date=None, mode="over", song_id=None):
     with db.connect() as con:
         return con.execute(
-            "INSERT INTO schedules (track_id, rule, time, days, date, mode, before_id) VALUES (?,?,?,?,?,?,?)",
-            (track_id, rule, time, days, date, mode, before_id),
+            "INSERT INTO schedules (track_id, rule, time, days, date, mode, song_id) VALUES (?,?,?,?,?,?,?)",
+            (track_id, rule, time, days, date, mode, song_id),
         ).lastrowid
 
 
@@ -70,8 +70,8 @@ def test_spot_runs_directly_before_its_song_every_time(add_track, configure):
     intro, second = add_track("jingle", enabled=0, title="Intro"), add_track("ad", enabled=0, title="Zwei")
     add_track("jingle", title="Station-ID")
     add_track("ad", title="Werbung")
-    plan(intro, rule="before", before_id=song)
-    plan(second, rule="before", before_id=song)
+    plan(intro, rule="before", song_id=song)
+    plan(second, rule="before", song_id=song)
     clock = Clock("2026-12-31T08:00")
     rotation, order = Rotation(clock), []
     for _ in range(300):
@@ -85,6 +85,90 @@ def test_spot_runs_directly_before_its_song_every_time(add_track, configure):
     assert len(spots) > 15
     assert all(order[i - 2 : i] == ["Intro", "Zwei"] for i in spots)
     assert order.count("Intro") == len(spots) and "Station-ID" in order and "Werbung" in order
+
+
+def on_air(rotation, n):
+    titles = []
+    for _ in range(n):
+        item = rotation.next_item()
+        rotation.started(item)
+        rotation.clock.t += 180
+        titles.append(item.title)
+    return titles
+
+
+def test_spot_runs_directly_after_its_song_every_time(add_track, configure):
+    configure(jingle_every_songs=2, ads_every_minutes=10, ads_per_block=1)
+    for _ in range(4):
+        add_track()
+    song = add_track(title="Lied")
+    first, second = add_track("jingle", enabled=0, title="Eins"), add_track("ad", enabled=0, title="Zwei")
+    intro = add_track("jingle", enabled=0, title="Intro")
+    add_track("jingle", title="Station-ID")
+    add_track("ad", title="Werbung")
+    plan(first, rule="after", song_id=song)
+    plan(second, rule="after", song_id=song)
+    plan(intro, rule="before", song_id=song)
+    order = on_air(Rotation(Clock("2026-12-31T08:00")), 300)
+    spots = [i for i, title in enumerate(order[:-2]) if title == "Lied"]
+    assert len(spots) > 15
+    assert all(order[i - 1 : i + 3] == ["Intro", "Lied", "Eins", "Zwei"] for i in spots)
+    assert order.count("Eins") - len(spots) in (0, 1) and "Station-ID" in order and "Werbung" in order
+
+
+def test_spot_after_a_song_comes_before_everything_else(add_track, configure):
+    configure(jingle_every_songs=1, ads_every_minutes=1, ads_per_block=1)
+    song, wish = add_track(title="Lied"), add_track(title="Wunsch", enabled=0)
+    outro = add_track("jingle", enabled=0, title="Outro")
+    button, other = (
+        add_track("jingle", enabled=0, title="Knopf"),
+        add_track("jingle", enabled=0, title="Zu B"),
+    )
+    add_track("ad", title="Werbung")
+    plan(outro, rule="after", song_id=song)
+    plan(other, rule="before", song_id=wish)
+    rotation = Rotation(Clock("2026-12-31T08:00"))
+    assert on_air(rotation, 1) == ["Lied"]
+    with db.connect() as con:
+        lineup.add(con, wish, None, first=True)
+        lineup.add(con, button, None, first=True)
+    assert on_air(rotation, 5) == ["Outro", "Knopf", "Zu B", "Wunsch", "Werbung"]
+
+
+def test_spot_after_a_song_never_runs_late(add_track, configure):
+    configure(jingle_every_songs=0, ads_every_minutes=0)
+    song, other = add_track(title="Lied"), add_track(title="Anderes", enabled=0)
+    plan(add_track("jingle", enabled=0, title="Outro"), rule="after", song_id=song)
+    spot = add_track("ad", enabled=0, title="Sofort")
+    rotation = Rotation(Clock("2026-12-31T08:00"))
+    on_air(rotation, 1)
+    rotation.started(get_item(spot))  # ein Spot dazwischen ändert nichts
+    assert on_air(rotation, 2) == ["Outro", "Lied"]
+    rotation.started(get_item(other))  # ein Set hat das Lied abgebrochen
+    assert on_air(rotation, 1) == ["Lied"]
+
+
+def test_plans_survive_the_upgrade(tmp_path, monkeypatch, add_track):
+    song, spot = add_track(), add_track("jingle")
+    plan(spot, time="07:30", days="01")
+    with db.connect() as con:
+        con.execute("DROP TABLE schedules")
+        old = db.SCHEMA[db.SCHEMA.index("CREATE TABLE IF NOT EXISTS schedules") :].split(";")[0]
+        con.execute(old.replace(", 'after'", "").replace("song_id", "before_id"))
+        con.execute("INSERT INTO schedules VALUES (4, ?, 'time', '07:30', '01', NULL, 'now', NULL)", (spot,))
+        con.execute(
+            "INSERT INTO schedules (id, track_id, rule, before_id) VALUES (7, ?, 'before', ?)", (spot, song)
+        )
+    db.init()
+    db.init()
+    plan(spot, rule="after", song_id=song)
+    with db.connect() as con:
+        rows = [tuple(r) for r in con.execute("SELECT id, rule, time, days, mode, song_id FROM schedules")]
+        assert rows[:2] == [(4, "time", "07:30", "01", "now", None), (7, "before", None, None, None, song)]
+        assert (schedule.spots(con, "before", song), schedule.spots(con, "after", song)) == ([spot], [spot])
+        con.execute("DELETE FROM tracks WHERE id = ?", (song,))
+        assert [r["id"] for r in con.execute("SELECT id FROM schedules")] == [4]
+        assert not con.execute("SELECT 1 FROM sqlite_master WHERE name = 'old_schedules'").fetchone()
 
 
 def test_existing_database_is_upgraded(tmp_path, monkeypatch):
