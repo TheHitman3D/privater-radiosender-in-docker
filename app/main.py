@@ -177,8 +177,12 @@ def logout(request: Request, response: Response):
 
 @app.get("/api/me")
 def me(user: AsListener):
+    with db.connect() as con:
+        account = con.execute("SELECT role FROM users WHERE id = ?", (user.id,)).fetchone()
     return {
         "id": user.id, "name": user.name, "role": user.role, "via": user.via, "cert_auth": config.CERT_AUTH,
+        # Mit Zertifikat ist die Rolle immer „hören“. Zur Verwaltung geht es dann mit dem Passwort.
+        "manages": account["role"] != "listener",
         # Die Stream-Adresse funktioniert auf jedem Gerät, ein Einmal-Link soll aber nur für eines gelten.
         "stream_key": None if user.via == "link" else user.stream_key,
     }  # fmt: skip
@@ -231,7 +235,7 @@ def admin_page(request: Request):
 def station():
     """Öffentlich, weil die Anmeldeseite den Namen anzeigt."""
     cfg = settings.load()
-    return {"name": cfg.station_name, "tagline": cfg.tagline}
+    return {"name": cfg.station_name, "tagline": cfg.tagline, "design": cfg.design}
 
 
 @app.get("/healthz")
@@ -325,12 +329,16 @@ def tracks(user: AsDj):
         ).fetchall()
     found = [dict(r) for r in rows]
     for t in found:
-        t["size"] = media.size(t.pop("file"))
+        file = t.pop("file")
+        if user.can("admin"):
+            t["size"] = media.size(file)
+        elif t["added_by"] != user.id:
+            t["added_by"] = t["added_by_name"] = None
     return found
 
 
 @app.get("/api/storage")
-def storage(_: AsDj):
+def storage(_: AsAdmin):
     """Speicherplatz in Bytes. Unter `reserve` freien Bytes nimmt das Radio nichts Neues mehr an."""
     with db.connect() as con:
         rows = con.execute("SELECT kind, file FROM tracks").fetchall()
@@ -470,13 +478,20 @@ def live(request: Request, user: AsDj):
             f"ORDER BY {lineup.ORDER}"
         ).fetchall()
     listeners = list(request.app.state.broadcaster.listeners)
+    waiting = [dict(r) for r in queue]
+    if not user.can("admin"):
+        # Wer sich was gewünscht hat und wer gerade zuhört, geht nur den Admin etwas an.
+        for q in waiting:
+            if q["added_by"] != user.id:
+                q["added_by"] = q["added_by_name"] = None
+        return {**station(), **on_air_json(request, LEAD), "set": None, "queue": waiting}
     return {
         **station(),
         **on_air_json(request, LEAD),
         "set": sets.on_air(),
-        "queue": [dict(r) for r in queue],
+        "queue": waiting,
         "listeners": len(listeners),
-        "listener_names": sorted({x.name for x in listeners}) if user.can("admin") else [],
+        "listener_names": sorted({x.name for x in listeners}),
     }
 
 
@@ -776,12 +791,15 @@ def stop_set(set_id: int, _: AsAdmin):
 
 
 @app.get("/api/settings")
-def get_settings(_: AsDj):
-    return settings.load()
+def get_settings(user: AsDj):
+    cfg = settings.load()
+    return cfg if user.can("admin") else cfg.model_dump(include={"max_music_seconds", "max_upload_mb"})
 
 
 @app.put("/api/settings")
-def put_settings(new: settings.Settings, _: AsAdmin):
+def put_settings(body: settings.Settings, _: AsAdmin):
+    """Ändert nur, was mitgeschickt wird."""
+    new = settings.load().model_copy(update={k: getattr(body, k) for k in body.model_fields_set})
     settings.save(new)
     return new
 

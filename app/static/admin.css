@@ -175,6 +175,7 @@ dialog .segmented span { padding-inline: clamp(.45rem, 2.4vw, .8rem); white-spac
 /* Formulare */
 .settings { display: grid; gap: 2rem; max-width: 40rem; justify-items: start; }
 .settings fieldset { width: 100%; border: 0; border-top: 1px solid var(--line); padding: 0; margin: 0; display: grid; gap: .85rem; }
+.settings .save { position: sticky; bottom: 0; width: 100%; padding: .85rem 0; background: var(--desk); border-top: 1px solid var(--line); }
 .settings legend { font: 600 1.5rem/1.2 var(--display); padding: 0 1rem .35rem 0; }
 .settings label { display: grid; grid-template-columns: 16rem 1fr; align-items: center; gap: .35rem 1rem; }
 .settings .designs { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(11.5rem, 45%), 1fr)); gap: 1.25rem 1rem; }

@@ -135,7 +135,7 @@ async function refreshLive() {
   live = { ...state, at: Date.now() };
   $("#live-title").textContent = state.track ? fullTitle(state.track) : "Sendepause";
   $("#skip").disabled = !state.track;
-  $("#listeners").textContent = state.listener_names.length
+  $("#listeners").textContent = state.listener_names?.length
     ? `Gerade dabei: ${state.listener_names.join(", ")}`
     : "";
   tick();
@@ -145,14 +145,14 @@ async function refreshLive() {
 
 function tick() {
   if (!live) return;
-  const people = `${live.listeners} Hörer`;
+  const people = isAdmin ? `, ${live.listeners} Hörer` : "";
   if (!live.track) {
-    $("#live-meta").textContent = `Keine Musik in der Rotation, ${people}`;
+    $("#live-meta").textContent = `Keine Musik in der Rotation${people}`;
     return;
   }
   const left = live.track.length - live.position - (Date.now() - live.at) / 1000;
   const over = (live.overlay ? `, darüber: ${live.overlay.title}` : "") + (live.set ? `, Set „${live.set}“` : "");
-  $("#live-meta").textContent = `${KIND[live.track.kind]}, noch ${clock(left)}${over}, ${people}`;
+  $("#live-meta").textContent = `${KIND[live.track.kind]}, noch ${clock(left)}${over}${people}`;
 }
 
 let queueShown = "";
@@ -176,7 +176,7 @@ function renderQueue() {
             onclick: () => run(() => api("DELETE", `/api/queue/${q.id}`)).then(refreshLive),
           }, "Entfernen"))));
   $("#queue").replaceChildren(
-    ...(rows.length ? rows : [h("li", { className: "dim" }, "Leer. Lieder kommen mit „Als Nächstes“ oder „Einreihen“ hierher.")]),
+    ...(rows.length ? rows : [h("li", { className: "dim" }, `Leer. Lieder kommen mit ${isAdmin ? "„Als Nächstes“ oder " : ""}„Einreihen“ hierher.`)]),
   );
 }
 
@@ -339,8 +339,8 @@ let visible = PAGE;
 async function loadTracks() {
   tracks = (await run(() => api("GET", "/api/tracks"))) ?? tracks;
   renderTracks();
-  loadStorage();
   if (isAdmin) {
+    loadStorage();
     loadPlans();
     loadSets();
     renderCarts();
@@ -422,7 +422,7 @@ function trackRow(t) {
     h("div", { className: t.enabled ? "what" : "what off" },
       h("p", {}, fullTitle(t)),
       h("p", {}, [t.last_played ? `lief ${ago(t.last_played)}` : "noch nie gelaufen", t.kind !== "music" && t.play_count > 0 && `insgesamt ${t.play_count}-mal`, t.added_by_name && `von ${t.added_by_name}`].filter(Boolean).join(", "))),
-    h("div", { className: "time" }, h("p", {}, clock(t.length)), h("p", {}, bytes(t.size))),
+    h("div", { className: "time" }, h("p", {}, clock(t.length)), isAdmin && h("p", {}, bytes(t.size))),
     mine && h("label", { className: "rotation" },
       h("input", { type: "checkbox", checked: Boolean(t.enabled), onchange: (e) => patch({ enabled: e.target.checked }) }),
       "in Rotation"),
@@ -1108,10 +1108,17 @@ $("#designs").append(...Object.entries(DESIGNS).map(([id, name]) =>
       h("input", { type: "radio", name: "design", value: id, className: "sr" }),
       h("img", { src: `/static/designs/${id}/preview.png`, alt: "", width: 480, height: 304, loading: "lazy" }),
       h("span", {}, name)),
-    h("a", { href: `/?design=${id}`, target: "_blank", "aria-label": `${name} ansehen` }, "Ansehen"))));
+    h("a", { href: `/?design=${id}`, target: "_blank", "aria-label": `Vorschau von ${name}` }, "Vorschau"))));
+
+$("#designs").addEventListener("change", async ({ target }) => {
+  const saved = await run(() => api("PUT", "/api/settings", { design: target.value }), `Design „${DESIGNS[target.value]}“ gespeichert`);
+  if (saved) cfg = saved;
+  for (const input of $("#designs").querySelectorAll("input")) input.checked = input.value === cfg.design;
+});
 
 function showSettings() {
   $("#music-limits").textContent = `Höchstens ${length(cfg.max_music_seconds)} und ${cfg.max_upload_mb} MB pro Titel`;
+  if (!isAdmin) return;
   for (const el of document.querySelectorAll(".spot-limits")) {
     el.textContent = `Höchstens ${length(cfg.max_spot_seconds)} und ${cfg.max_upload_mb} MB`;
   }
@@ -1130,7 +1137,7 @@ function showSettings() {
 $("#settings").addEventListener("submit", async (event) => {
   event.preventDefault();
   const values = {};
-  for (const input of event.target.querySelectorAll("input:not([type=radio]), input:checked")) {
+  for (const input of event.target.querySelectorAll("input:not([type=radio])")) {
     values[input.name] = input.type === "number" ? input.valueAsNumber * (input.dataset.factor ?? 1) : input.value;
   }
   const saved = await run(() => api("PUT", "/api/settings", values), "Einstellungen gespeichert");

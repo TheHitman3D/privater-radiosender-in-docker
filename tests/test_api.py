@@ -105,6 +105,31 @@ def test_settings_are_validated_and_persisted(login):
     assert admin.put("/api/settings", json={**cfg, "crossfade_seconds": 99}).status_code == 422
     assert admin.get("/api/station").json()["name"] == "Radio X"
     assert admin.get("/api/settings").json()["max_music_seconds"] == 240
+    # Was nicht mitgeschickt wird, bleibt: etwa aus einer Seite, die vor einem Update geöffnet wurde
+    assert admin.put("/api/settings", json={"design": "kassette"}).is_success
+    assert admin.put("/api/settings", json={"tagline": "Hallo"}).json()["design"] == "kassette"
+    after = admin.get("/api/settings").json()
+    assert (after["station_name"], after["max_music_seconds"], after["tagline"]) == ("Radio X", 240, "Hallo")
+
+
+def test_djs_and_listeners_see_only_what_they_need(login, add_track):
+    admin, dj, oma = login("admin"), login("dj"), login("oma")
+    song = add_track(real=True, seconds=1)
+    with db.connect() as con:
+        con.execute("UPDATE tracks SET added_by = (SELECT id FROM users WHERE name = 'admin')")
+    admin.post(f"/api/queue/{song}")
+    dj.post(f"/api/queue/{song}")
+    live = dj.get("/api/live").json()
+    assert [q["added_by_name"] for q in live["queue"]] == [None, "dj"]
+    assert not {"listeners", "listener_names"} & set(live)
+    assert [q["added_by_name"] for q in admin.get("/api/live").json()["queue"]] == ["admin", "dj"]
+    (track,) = dj.get("/api/tracks").json()
+    assert track["added_by"] is track["added_by_name"] is None and "size" not in track
+    assert set(dj.get("/api/settings").json()) == {"max_music_seconds", "max_upload_mb"}
+    assert dj.get("/api/storage").status_code == 403
+    assert [c.get("/api/me").json()["manages"] for c in (admin, dj, oma)] == [True, True, False]
+    assert set(oma.get("/api/now").json()) == {
+        "name", "tagline", "design", "track", "position", "overlay", "recent"}  # fmt: skip
 
 
 def test_login_throttle(server):
@@ -177,7 +202,7 @@ def test_client_certificates(login, server, monkeypatch):
     headers = {"x-client-cert-serial": str(cert.serial_number)}
 
     me = server.get("/api/me", headers=headers).json()
-    assert (me["name"], me["role"], me["via"]) == ("dj", "listener", "cert")
+    assert (me["name"], me["role"], me["via"], me["manages"]) == ("dj", "listener", "cert", True)
     assert server.get("/api/tracks", headers=headers).status_code == 403
     assert server.get("/api/me", headers={"x-client-cert-serial": "12345"}).status_code == 401
 
@@ -248,10 +273,10 @@ def test_storage_per_song_and_in_total(login, add_track):
     files = {int(p.stem): p.stat().st_size for p in config.MEDIA_DIR.iterdir()}
     sizes = {t["id"]: t["size"] for t in admin.get("/api/tracks").json()}
     assert sizes == {song: files[1], spot: files[2], gone: 0} and files[1] > files[2] > 0
-    s = dj.get("/api/storage").json()
+    s = admin.get("/api/storage").json()
     assert (s["music"], s["spots"]) == (files[1], files[2])
     assert 0 < s["free"] < s["total"] and s["reserve"] == config.MIN_FREE_DISK_MB * 1024 * 1024
     assert "file" not in admin.get("/api/tracks").json()[0]
     admin.delete(f"/api/tracks/{song}")
-    assert dj.get("/api/storage").json()["music"] == 0
-    assert oma.get("/api/storage").status_code == 403
+    assert admin.get("/api/storage").json()["music"] == 0
+    assert dj.get("/api/storage").status_code == oma.get("/api/storage").status_code == 403

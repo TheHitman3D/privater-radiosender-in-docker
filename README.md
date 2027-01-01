@@ -30,8 +30,8 @@ Sobald der erste Titel hochgeladen ist, geht der Sender los.
 | **Klang** | Alle Titel werden auf gleiche Lautheit gebracht (−16 LUFS), Stille am Anfang und Ende entfällt, Musik wird überblendet. |
 | **Liedwünsche** | Auf der Hörerseite Interpret und Titel angeben, auf Wunsch mit YouTube-Link. Der Admin entscheidet unter *Sendung*: „Als Nächstes“ spielt das Lied direkt nach dem laufenden, „Einreihen“ stellt es hinten an, oder er lehnt ab. Fehlt das Lied im Pool, wird es von YouTube geholt, ohne Link wählt der Admin aus den Suchtreffern. |
 | **Einladen per Link** | Unter *Zugänge* einen Link für eine Person erstellen. Er funktioniert einmal, schaltet genau ein Gerät ohne Passwort frei und verfällt ungenutzt nach 7 Tagen. Jedes weitere Gerät braucht einen neuen Link, verlorene Geräte lassen sich einzeln sperren. |
-| **Designs** | Fünf Designs für Hörerseite und Anmeldung, umschaltbar unter *Einstellungen*: Magisches Auge, Kofferradio, Kassette, Plattencover, Anzeigetafel. Das passende Bild erscheint auch auf Sperrbildschirm und Autodisplay. |
-| **Rollen** | *Hören*: Radio und Liedwünsche. *DJ*: zusätzlich Musik hochladen und einreihen. *Admin*: alles. |
+| **Designs** | Fünf Designs für Hörerseite und Anmeldung, mit einem Klick umschaltbar unter *Einstellungen*, auch offene Seiten wechseln sofort: Magisches Auge, Kofferradio, Kassette, Plattencover, Anzeigetafel. Das passende Bild erscheint auch auf Sperrbildschirm und Autodisplay. |
+| **Rollen** | *Hören*: Radio und Liedwünsche. *DJ*: zusätzlich Musik hochladen und einreihen, ohne zu sehen, wer zuhört, was andere hochgeladen oder gewünscht haben und wie voll der Server ist. *Admin*: alles. |
 | **Andere Geräte** | Jedes Konto mit Passwort hat eine eigene Stream-Adresse für VLC, Sonos oder Internetradios (auf der Hörerseite unten). Ein neues Passwort macht sie ungültig. |
 
 ## HTTPS und Zertifikate

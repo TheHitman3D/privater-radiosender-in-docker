@@ -184,6 +184,7 @@ async function refresh() {
   if (!now) return;
   $("#station").textContent = now.name;
   $("#tagline").textContent = now.tagline;
+  wear(now.design);
   const { track, overlay } = now;
 
   onAir = track && { length: track.length, startedAt: Date.now() - now.position * 1000 };
@@ -211,6 +212,35 @@ async function refresh() {
       });
     }
   }
+}
+
+// --- Design ----------------------------------------------------------------------------------
+
+const preview = new URLSearchParams(location.search).get("design");
+const paintFrame = () => ($("meta[name=theme-color]").content = getComputedStyle(document.body).backgroundColor);
+let dressing = false;
+
+/** Wechselt das Design, ohne die Seite neu zu laden: Die Musik läuft dabei weiter. */
+function wear(design) {
+  const old = $('link[rel=stylesheet][href*="/designs/"]');
+  if (preview || dressing || old.href.includes(`/designs/${design}/`)) return;
+  dressing = true;
+  const sheet = old.cloneNode();
+  const icon = $("link[rel=apple-touch-icon]");
+  sheet.href = `/static/designs/${design}/style.css`;
+  sheet.onload = () => {
+    old.remove();
+    icon.href = `/static/designs/${design}/cover.png`;
+    dressing = false;
+    shown = ""; // Skala und Bild auf dem Sperrbildschirm neu setzen
+    paintFrame();
+    refresh();
+  };
+  sheet.onerror = () => {
+    sheet.remove();
+    dressing = false;
+  };
+  old.after(sheet);
 }
 
 function recentRow({ title, artist, started_at }) {
@@ -260,8 +290,12 @@ $("#wish").addEventListener("submit", async (event) => {
 // --- Start -----------------------------------------------------------------------------------
 
 const me = await api("GET", "/api/me");
-// Wer per Zertifikat hört, kann sich für die Verwaltung zusätzlich mit Passwort anmelden.
-$("#to-admin").hidden = me.role === "listener" && me.via !== "cert";
+$("#to-admin").hidden = !me.manages;
+$("#preview").hidden = !preview || me.role !== "admin";
+$("#take-design").addEventListener("click", async () => {
+  await api("PUT", "/api/settings", { design: preview });
+  location.href = "/";
+});
 // Ein per Link freigeschaltetes Gerät käme nach dem Abmelden ohne neuen Link nicht mehr herein.
 $("#logout").hidden = me.via !== "session";
 $("#other-devices").hidden = !me.stream_key;
@@ -293,4 +327,4 @@ setInterval(() => {
   moveNeedle();
   tellTime();
 }, 1000);
-$("meta[name=theme-color]").content = getComputedStyle(document.body).backgroundColor;
+paintFrame();

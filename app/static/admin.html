@@ -81,7 +81,7 @@
         <div class="row find">
           <select id="sort" aria-label="Reihenfolge">
             <option value="new">Neueste zuerst</option>
-            <option value="size">Größte zuerst</option>
+            <option value="size" data-role="admin" hidden>Größte zuerst</option>
             <option value="name">Nach Name</option>
           </select>
           <input type="search" id="search" placeholder="Titel oder Interpret suchen" aria-label="Musikpool durchsuchen">
@@ -143,7 +143,7 @@
         </fieldset>
         <fieldset>
           <legend>Design</legend>
-          <p class="dim">Gilt für die Hörerseite, die Anmeldung und das Bild auf Sperrbildschirm und Autodisplay. Offene Seiten zeigen es nach dem Neuladen.</p>
+          <p class="dim">Ein Klick genügt: Das Design gilt sofort für die Hörerseite, die Anmeldung und das Bild auf Sperrbildschirm und Autodisplay. Offene Seiten wechseln von selbst.</p>
           <div class="designs" id="designs"></div>
         </fieldset>
         <fieldset>
@@ -160,7 +160,7 @@
           <label>Werbeblock alle <span class="unit"><input name="ads_every_minutes" type="number" min="0" max="1440" required> Minuten (0 = nie)</span></label>
           <label>Spots je Werbeblock <span class="unit"><input name="ads_per_block" type="number" min="1" max="10" required></span></label>
         </fieldset>
-        <button class="solid">Einstellungen speichern</button>
+        <div class="save"><button class="solid">Einstellungen speichern</button></div>
       </form>
     </section>
 
