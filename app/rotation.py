@@ -11,6 +11,10 @@ from . import config, db, lineup, schedule, sets, settings
 
 log = logging.getLogger("radio.rotation")
 
+SOFT_IN = 0.3  # Blenden an Stellen, an denen mitten im Lied geschnitten wurde
+SOFT_OUT = 3.0
+MIN_CUT = 1.0  # kürzer darf ein Ausschnitt nicht sein
+
 
 @dataclass(frozen=True)
 class Item:
@@ -22,13 +26,27 @@ class Item:
     cue_in: float
     cue_out: float
     gain_db: float
+    soft_in: float = 0
+    soft_out: float = 0
 
     @property
     def length(self) -> float:
         return self.cue_out - self.cue_in
 
+    @property
+    def audio_filter(self) -> str:
+        """Der zugeschnittene Titel, wie er auf Sendung geht, als Filter für ffmpeg."""
+        steps = [f"atrim=start={self.cue_in}:end={self.cue_out}"]
+        if self.soft_in:
+            steps.append(f"afade=t=in:st={self.cue_in}:d={self.soft_in}")
+        if self.soft_out:
+            steps.append(f"afade=t=out:st={self.cue_out - self.soft_out}:d={self.soft_out}")
+        return ",".join(steps)
+
 
 def _item(row) -> Item:
+    cut = row["kind"] == "music" and row["full_in"] is not None  # Sprache bekommt keine Blenden
+    most = (row["cue_out"] - row["cue_in"]) / 3
     return Item(
         track_id=row["id"],
         kind=row["kind"],
@@ -38,6 +56,8 @@ def _item(row) -> Item:
         cue_in=row["cue_in"],
         cue_out=row["cue_out"],
         gain_db=row["gain_db"],
+        soft_in=min(SOFT_IN, most) if cut and row["cue_in"] > row["full_in"] else 0,
+        soft_out=min(SOFT_OUT, most) if cut and row["cue_out"] < row["full_out"] else 0,
     )
 
 
@@ -45,6 +65,25 @@ def get_item(track_id: int) -> Item | None:
     with db.connect() as con:
         row = con.execute("SELECT * FROM tracks WHERE id = ?", (track_id,)).fetchone()
     return _item(row) if row else None
+
+
+def cut(row, start: float, end: float) -> dict:
+    """Die Spalten eines Titels, der von `start` bis `end` laufen soll. Die Datei bleibt, wie sie ist."""
+    full_in = row["cue_in"] if row["full_in"] is None else row["full_in"]
+    full_out = row["cue_out"] if row["full_out"] is None else row["full_out"]
+    # Die Oberfläche rechnet in Zehntelsekunden
+    start = full_in if abs(start - full_in) < 0.1 else start
+    end = full_out if abs(end - full_out) < 0.1 else end
+    if (start, end) == (full_in, full_out):
+        return {"cue_in": full_in, "cue_out": full_out, "full_in": None, "full_out": None}
+    if not (start >= 0 and start + MIN_CUT <= end <= row["duration"] + 0.1):
+        raise ValueError("Der Ausschnitt liegt nicht im Titel oder ist zu kurz.")
+    return {"cue_in": start, "cue_out": min(end, row["duration"]), "full_in": full_in, "full_out": full_out}
+
+
+def cut_item(row, start: float, end: float) -> Item:
+    """Zum Probehören, ohne etwas zu speichern."""
+    return _item({**dict(row), **cut(row, start, end)})
 
 
 class Rotation:

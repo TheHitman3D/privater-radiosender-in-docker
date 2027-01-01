@@ -7,6 +7,7 @@ import logging
 import re
 import shutil
 import sqlite3
+import subprocess
 import threading
 import time
 import uuid
@@ -18,11 +19,12 @@ from fastapi import Body, Depends, FastAPI, HTTPException, Query, Request, Respo
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from starlette.background import BackgroundTask
 
 from . import auth, certs, check, config, covers, db, ingest, lineup, media, schedule, sets, settings, wishes
 from .auth import User
 from .engine import LEAD, LISTENER_DELAY, Broadcaster, Engine, Mixer
-from .rotation import Rotation, get_item
+from .rotation import Rotation, cut, cut_item, get_item
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
@@ -372,7 +374,7 @@ def tracks(user: AsDj):
     with db.connect() as con:
         rows = con.execute(
             "SELECT t.id, t.kind, t.file, t.title, t.artist, t.cue_out - t.cue_in AS length, t.enabled, t.added_by, "
-            "t.added_at, t.last_played, t.play_count, u.name AS added_by_name "
+            "t.added_at, t.last_played, t.play_count, t.cue_in, t.cue_out, t.full_in, u.name AS added_by_name "
             "FROM tracks t LEFT JOIN users u ON u.id = t.added_by "
             "WHERE t.kind = 'music' OR ? ORDER BY t.added_at DESC",
             (user.can("admin"),),
@@ -380,6 +382,8 @@ def tracks(user: AsDj):
     found = [dict(r) for r in rows]
     for t in found:
         file = t.pop("file")
+        ends = [t.pop("cue_in"), t.pop("cue_out")]
+        t["cut"] = ends if t.pop("full_in") is not None else None
         if user.can("admin"):
             t["size"] = media.size(file)
         elif t["added_by"] != user.id:
@@ -432,6 +436,64 @@ def preview(track_id: int, user: AsDj):
         raise HTTPException(404, "Diesen Titel gibt es nicht mehr.")
     check_kind(user, item.kind)
     return FileResponse(item.path)
+
+
+class Cut(BaseModel):
+    start: float
+    end: float
+
+
+@app.put("/api/tracks/{track_id}/cut", status_code=204)
+def cut_track(track_id: int, body: Cut, user: AsDj):
+    """Kürzt einen Titel. Mit seinen ursprünglichen Rändern läuft er wieder ganz."""
+    try:
+        new = cut(track_for(user, track_id), body.start, body.end)
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from None
+    with db.connect() as con:
+        con.execute(
+            "UPDATE tracks SET cue_in = :cue_in, cue_out = :cue_out, full_in = :full_in, full_out = :full_out "
+            "WHERE id = :id",
+            {**new, "id": track_id},
+        )
+
+
+@app.get("/api/tracks/{track_id}/waveform")
+def waveform(track_id: int, user: AsDj):
+    """Was man zum Kürzen sehen muss: den Verlauf der ganzen Datei und die jetzigen Ränder."""
+    row = track_for(user, track_id)
+    ends = [row["cue_in"], row["cue_out"]]
+    whole = ends if row["full_in"] is None else [row["full_in"], row["full_out"]]
+    try:
+        bars = media.waveform(config.MEDIA_DIR / row["file"], 400)
+    except (media.Unreadable, subprocess.TimeoutExpired):
+        raise HTTPException(422, "Die Datei lässt sich nicht lesen.") from None
+    return {"duration": row["duration"], "ends": ends, "whole": whole, "bars": bars}
+
+
+@app.get("/api/tracks/{track_id}/excerpt")
+def excerpt(track_id: int, at: float, start: float, end: float, user: AsDj):
+    """Bis zu 30 Sekunden ab `at`, genau so geschnitten und geblendet wie auf Sendung.
+
+    Browser springen in MP3s mit wechselnder Bitrate nur ungefähr, deshalb schneidet der Server.
+    """
+    row = track_for(user, track_id)
+    try:
+        item = cut_item(row, start, end)
+        if not 0 <= at < row["duration"]:
+            raise ValueError("Diese Stelle gibt es im Titel nicht.")
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from None
+    steps = [f"atrim=start={at}:end={at + 30}", f"volume={item.gain_db}dB"]
+    if item.cue_in <= at < item.cue_out:  # sonst will man hören, was wegfällt
+        steps.insert(0, item.audio_filter)
+    try:
+        sound = media.excerpt(item.path, ",".join(steps))
+    except (media.Unreadable, subprocess.TimeoutExpired):
+        raise HTTPException(422, "Diese Stelle lässt sich nicht abspielen.") from None
+    path = config.TMP_DIR / f"cut-{uuid.uuid4().hex}.mp3"
+    path.write_bytes(sound)
+    return FileResponse(path, media_type="audio/mpeg", background=BackgroundTask(path.unlink))
 
 
 @app.post("/api/upload", status_code=202)

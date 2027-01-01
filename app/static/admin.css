@@ -118,6 +118,34 @@ main > section > h1:not(:first-child) { margin-top: 2.5rem; }
 .jobs progress { width: 9rem; accent-color: var(--green); }
 .jobs .ok { color: var(--green); }
 
+/* Kürzen: Kurve und Griffe teilen sich dieselbe Skala. Ein Regler lässt an beiden Enden einen halben Griff frei. */
+#cut-track { width: min(46rem, calc(100vw - 2rem)); }
+#cut-track form { grid-template-columns: minmax(0, 1fr); }
+.wave { --grip: 1.5rem; position: relative; height: 9rem; margin: 0 calc(var(--grip) / -2); }
+.wave canvas { position: absolute; inset: 1.25rem calc(var(--grip) / 2); width: calc(100% - var(--grip)); height: calc(100% - 2.5rem); cursor: pointer; }
+.wave input[type=range] { appearance: none; position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; padding: 0; border: 0; background: none; pointer-events: none; outline: none; }
+.wave input::-webkit-slider-runnable-track { height: 100%; }
+.wave input::-moz-range-track { height: 100%; background: none; }
+.wave input::-webkit-slider-thumb { appearance: none; width: var(--grip); height: 9rem; border: 0; border-radius: 0; background: var(--handle); pointer-events: auto; cursor: ew-resize; touch-action: none; }
+.wave input::-moz-range-thumb { width: var(--grip); height: 9rem; border: 0; border-radius: 0; background: var(--handle); pointer-events: auto; cursor: ew-resize; touch-action: none; }
+.wave input { --line-down: linear-gradient(var(--ink), var(--ink)) center / 3px 100% no-repeat; }
+.wave [name=start] { --handle: radial-gradient(circle at 50% .75rem, var(--ink) .7rem, transparent .75rem), var(--line-down); }
+.wave [name=end] { --handle: radial-gradient(circle at 50% calc(100% - .75rem), var(--ink) .7rem, transparent .75rem), var(--line-down); }
+.wave input:focus-visible::-webkit-slider-thumb { outline: 3px solid var(--green); }
+.wave input:focus-visible::-moz-range-thumb { outline: 3px solid var(--green); }
+.wave .head { position: absolute; top: 1.25rem; bottom: 1.25rem; left: calc(var(--grip) / 2 + (100% - var(--grip)) * var(--at)); width: 2px; margin-left: -1px; background: var(--red); pointer-events: none; }
+.edges { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(17rem, 100%), 1fr)); gap: .75rem 2rem; }
+.edge { display: flex; align-items: center; gap: .4rem; }
+.edge label { display: flex; align-items: center; gap: .6rem; }
+.edge label span { min-width: 3.4rem; }
+.edge input { width: 5.5rem; font-variant-numeric: tabular-nums; }
+.edge .hear { margin-left: auto; min-width: 5.4rem; }
+@media (max-width: 35rem) {
+  .edge { align-items: end; }
+  .edge label { display: grid; gap: .2rem; }
+}
+.cut-result { font: 600 1.25rem/1.2 var(--display); }
+
 /* Sendeplan */
 #edit-plan { width: min(32rem, calc(100vw - 2rem)); }
 dialog .segmented { width: fit-content; }

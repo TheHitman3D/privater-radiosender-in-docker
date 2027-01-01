@@ -179,7 +179,7 @@ def test_existing_database_is_upgraded(tmp_path, monkeypatch):
 """,
         "play_count INTEGER NOT NULL DEFAULT 0\n",
     )
-    old = re.sub(r"    (minutes|intro_id|pure|intro_due) .*\n", "", old)
+    old = re.sub(r"    (minutes|intro_id|pure|intro_due|full_in|full_out) .*\n", "", old)
     old = re.sub(r",\n    planned .*\n    front .*\n", "\n", old)
     old = re.sub(r",\n    design TEXT .*\n", "\n", old)
     old = re.sub(r",\n    device TEXT, .*\n    last_seen .*\n    app .*\n", "\n", old)
@@ -195,6 +195,7 @@ def test_existing_database_is_upgraded(tmp_path, monkeypatch):
             "last_seen",
             "    app ",
             "design",
+            "full_in",
         )
     )
     con = sqlite3.connect(tmp_path / "radio.db")
@@ -208,7 +209,11 @@ def test_existing_database_is_upgraded(tmp_path, monkeypatch):
     db.init()
     db.init()
     with db.connect() as con:
-        assert con.execute("SELECT round_done FROM tracks").fetchone()[0] == 0
+        assert tuple(con.execute("SELECT round_done, full_in, full_out FROM tracks").fetchone()) == (
+            0,
+            None,
+            None,
+        )
         assert con.execute("SELECT count(*) FROM schedules").fetchone()[0] == 0
         assert con.execute("SELECT count(*) FROM queue WHERE planned OR front").fetchone()[0] == 0
         assert (

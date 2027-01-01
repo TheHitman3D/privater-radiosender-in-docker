@@ -6,7 +6,7 @@ import pytest
 from conftest import PW
 from cryptography.hazmat.primitives.serialization import pkcs12
 
-from app import config, db, settings
+from app import config, db, ingest, media, settings
 from app.main import STATIC, app
 
 
@@ -86,6 +86,76 @@ def test_dj_adds_music_but_nothing_else(login, tone, add_track):
     file = next(config.MEDIA_DIR.iterdir())
     assert dj.delete(f"/api/tracks/{mine['id']}").status_code == 204
     assert not file.exists() and dj.get("/api/live").json()["queue"] == []
+
+
+def test_songs_can_be_shortened_and_restored(login, tone, add_track, tmp_path):
+    dj, admin = login("dj"), login("admin")
+    data = tone("Band - Lied.mp3", seconds=12, pad=1).read_bytes()
+    dj.post("/api/upload?filename=Band - Lied.mp3", content=data)
+    wait_done(dj)
+    (song,) = dj.get("/api/tracks").json()
+    url = f"/api/tracks/{song['id']}"
+    before = dj.get(f"{url}/waveform").json()
+    assert before["duration"] == pytest.approx(14, abs=0.1) and before["ends"] == before["whole"]
+    assert before["ends"] == pytest.approx([1, 13], abs=0.3)
+    bars = before["bars"]
+    assert len(bars) == 400 and max(bars) == 100 and max(bars[:20]) < 5 < 90 < min(bars[60:340])
+
+    assert dj.put(f"{url}/cut", json={"start": 3, "end": 9.5}).status_code == 204
+    (cut,) = dj.get("/api/tracks").json()
+    assert cut["cut"] == [3, 9.5] and cut["length"] == 6.5 and song["cut"] is None
+    assert admin.put(f"{url}/cut", json={"start": 2, "end": 9.5}).status_code == 204  # noch einmal
+    after = dj.get(f"{url}/waveform").json()
+    assert after["ends"] == [2, 9.5] and after["whole"] == before["whole"] and after["bars"] == bars
+    assert dj.get(f"{url}/audio").content == data  # die Datei bleibt ganz
+
+    for start, end in ((-1, 5), (5, 5.5), (9, 3), (3, 99)):
+        assert dj.put(f"{url}/cut", json={"start": start, "end": end}).status_code == 422
+    for bad in ("NaN", "Infinity"):
+        body = f'{{"start": 3, "end": {bad}}}'
+        assert dj.put(
+            f"{url}/cut", content=body, headers={"Content-Type": "application/json"}
+        ).is_client_error
+    start, end = (round(x, 1) for x in before["whole"])  # so genau rechnet die Oberfläche
+    assert dj.put(f"{url}/cut", json={"start": start, "end": end}).status_code == 204
+    assert dj.get("/api/tracks").json() == [song]
+
+    other = add_track(real=True)
+    for method, path in (("PUT", "cut"), ("GET", "waveform"), ("GET", "excerpt?at=0&start=0&end=3")):
+        body = {"start": 1, "end": 3} if method == "PUT" else None
+        assert dj.request(method, f"/api/tracks/{other}/{path}", json=body).status_code == 403
+        assert login("oma").request(method, f"{url}/{path}", json=body).status_code == 403
+
+
+def test_excerpt_sounds_like_on_air(login, add_track, tmp_path):
+    admin, song = login("admin"), add_track(real=True, seconds=40)
+    gone = add_track()
+
+    def hear(at, start, end):
+        r = admin.get(f"/api/tracks/{song}/excerpt", params={"at": at, "start": start, "end": end})
+        assert r.status_code == 200 and r.headers["content-type"] == "audio/mpeg"
+        file = tmp_path / "probe.mp3"
+        file.write_bytes(r.content)
+        a = ingest.analyse(file, 100)
+        bars = media.waveform(file, 10)
+        return round(a.duration), bars[-1] < 50  # Länge, am Ende ausgeblendet?
+
+    assert hear(5, 5, 12) == (7, True)
+    assert hear(8, 5, 12) == (4, True)
+    assert hear(5, 5, 40) == (30, False)
+    assert hear(20, 5, 12) == (20, False)  # hinter dem Schnitt: das, was wegfällt
+    assert list(config.TMP_DIR.iterdir()) == []
+    part = admin.get(f"/api/tracks/{song}/excerpt?at=0&start=0&end=9", headers={"Range": "bytes=0-1"})
+    assert part.status_code == 206 and len(part.content) == 2
+    for query in (
+        "at=-1&start=0&end=9",
+        "at=99&start=0&end=9",
+        "at=nan&start=0&end=9",
+        "at=0&start=nan&end=9",
+    ):
+        assert admin.get(f"/api/tracks/{song}/excerpt?{query}").status_code == 422
+    assert admin.get(f"/api/tracks/{gone}/waveform").status_code == 422
+    assert admin.get(f"/api/tracks/{gone}/excerpt?at=0&start=0&end=5").status_code == 422
 
 
 def test_upload_limits(login, configure):

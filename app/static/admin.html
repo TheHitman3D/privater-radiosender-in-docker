@@ -206,6 +206,27 @@
     <label>Interpret <input name="artist" maxlength="200"></label>
     <div class="row end"><button value="cancel" formnovalidate>Abbrechen</button><button class="solid" value="ok">Speichern</button></div>
   </form></dialog>
+  <dialog id="cut-track"><form method="dialog">
+    <div>
+      <h2 id="cut-title">Kürzen</h2>
+      <p id="cut-name"></p>
+    </div>
+    <div class="wave" id="wave">
+      <canvas></canvas>
+      <span class="head" id="wave-head" hidden></span>
+      <input type="range" name="start" min="0" step="0.1" aria-label="Anfang">
+      <input type="range" name="end" min="0" step="0.1" aria-label="Ende">
+    </div>
+    <p class="dim">Die beiden Griffe ziehen. Ein Klick in die Kurve spielt ab dieser Stelle.</p>
+    <div class="edges" id="cut-edges"></div>
+    <p class="cut-result" id="cut-result" role="status"></p>
+    <p class="dim">Die Datei selbst bleibt ganz, du kannst das jederzeit zurücknehmen.</p>
+    <div class="row end">
+      <button type="button" id="cut-whole">Ganz spielen</button>
+      <button value="cancel" formnovalidate>Abbrechen</button>
+      <button class="solid" value="ok">Speichern</button>
+    </div>
+  </form></dialog>
   <dialog id="edit-plan"><form method="dialog">
     <h2 id="plan-title"></h2>
     <label>Was soll laufen? <select name="track_id" required></select></label>

@@ -47,6 +47,8 @@ CREATE TABLE IF NOT EXISTS tracks (
     duration REAL NOT NULL,
     cue_in REAL NOT NULL,
     cue_out REAL NOT NULL,
+    full_in REAL,  -- Ränder vor dem Kürzen; NULL = ungekürzt
+    full_out REAL,
     gain_db REAL NOT NULL,
     enabled INTEGER NOT NULL DEFAULT 1,
     added_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
@@ -168,6 +170,8 @@ def init() -> None:
         # Spalten, die älteren Datenbanken noch fehlen
         for table, column, kind in (
             ("users", "design", "TEXT"),
+            ("tracks", "full_in", "REAL"),
+            ("tracks", "full_out", "REAL"),
             ("tracks", "round_done", "INTEGER NOT NULL DEFAULT 0"),
             ("queue", "planned", "INTEGER NOT NULL DEFAULT 0"),
             ("queue", "front", "INTEGER NOT NULL DEFAULT 0"),

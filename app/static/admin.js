@@ -86,6 +86,12 @@ function dialog(id, values = {}) {
   });
 }
 
+// Die Eingabetaste löst den ersten Absende-Knopf aus. Das soll „Speichern“ sein und nicht „Abbrechen“.
+for (const button of document.querySelectorAll("dialog button[value=cancel]")) {
+  button.type = "button";
+  button.addEventListener("click", () => button.closest("dialog").close("cancel"));
+}
+
 function ask(title, label, ok, attributes = {}) {
   $("#ask-title").textContent = title;
   $("#ask-label").textContent = label;
@@ -426,7 +432,7 @@ function trackRow(t) {
   return h("li", {},
     h("div", { className: t.enabled ? "what" : "what off" },
       h("p", {}, fullTitle(t)),
-      h("p", {}, [t.last_played ? `lief ${ago(t.last_played)}` : "noch nie gelaufen", t.kind !== "music" && t.play_count > 0 && `insgesamt ${t.play_count}-mal`, t.added_by_name && `von ${t.added_by_name}`].filter(Boolean).join(", "))),
+      h("p", {}, [t.cut && "gekürzt", t.last_played ? `lief ${ago(t.last_played)}` : "noch nie gelaufen", t.kind !== "music" && t.play_count > 0 && `insgesamt ${t.play_count}-mal`, t.added_by_name && `von ${t.added_by_name}`].filter(Boolean).join(", "))),
     h("div", { className: "time" }, h("p", {}, clock(t.length)), isAdmin && h("p", {}, bytes(t.size))),
     mine && h("label", { className: "rotation" },
       h("input", { type: "checkbox", checked: Boolean(t.enabled), onchange: (e) => patch({ enabled: e.target.checked }) }),
@@ -443,6 +449,7 @@ function trackRow(t) {
           if (values) patch(values, "Gespeichert");
         },
       }, "Bearbeiten"),
+      mine && h("button", { onclick: () => cutTrack(t) }, "Kürzen"),
       mine && dangerButton("Löschen", "Wirklich löschen?", () =>
         run(() => api("DELETE", `/api/tracks/${t.id}`), `„${t.title}“ gelöscht`).then(loadTracks))));
 }
@@ -960,7 +967,8 @@ function togglePreview(track, button) {
   for (const b of document.querySelectorAll("[data-preview]")) b.textContent = "Vorhören";
   if (same) return;
   player.dataset.track = track.id;
-  player.src = `/api/tracks/${track.id}/audio`;
+  const cut = tracks.find((t) => t.id === track.id)?.cut;
+  player.src = `/api/tracks/${track.id}/audio${cut ? `#t=${cut}` : ""}`;
   button.textContent = "Stopp";
   player.play().catch((error) => {
     if (error.name === "AbortError") return;
@@ -968,9 +976,154 @@ function togglePreview(track, button) {
     toast("Dieses Format kann der Browser nicht vorspielen. Im Radio läuft es trotzdem.", true);
   });
 }
-player.addEventListener("ended", () => {
+// Gekürzte Titel enden vor dem Dateiende, der Browser hält dann nur an.
+player.addEventListener("pause", () => {
+  if (!player.paused) return;
   for (const b of document.querySelectorAll("[data-preview]")) b.textContent = "Vorhören";
 });
+
+// --- Kürzen ----------------------------------------------------------------------------------
+
+const cutBox = $("#cut-track");
+const wave = $("#wave");
+const MIN_CUT = 1; // wie in rotation.py
+let cutting = null; // { id, duration, ends, whole, bars, at }
+
+/** 83.25 -> „1:23,3“ und zurück */
+function exact(seconds) {
+  const tenths = Math.round(seconds * 10);
+  return `${Math.floor(tenths / 600)}:${String(Math.floor(tenths / 10) % 60).padStart(2, "0")},${tenths % 10}`;
+}
+function parseExact(text) {
+  const parts = text.trim().replace(",", ".").split(":");
+  if (parts.length > 2 || parts.some((p) => !/^\d+(\.\d*)?$/.test(p))) return NaN;
+  return parts.reduce((sum, p) => sum * 60 + Number(p), 0);
+}
+
+$("#cut-edges").append(...[["Anfang", 0], ["Ende", 1]].map(([name, which]) => {
+  const nudge = (by) => moveEdge(which, cutting.ends[which] + by);
+  return h("div", { className: "edge" },
+    h("label", {}, h("span", {}, name), h("input", {
+      type: "text", inputMode: "text", autocomplete: "off", "data-edge": which,
+      onchange: (e) => moveEdge(which, parseExact(e.target.value)),
+      onkeydown: (e) => {
+        if (e.key !== "Enter") return;
+        e.preventDefault(); // erst übernehmen und ansehen, gespeichert wird mit dem Knopf
+        moveEdge(which, parseExact(e.target.value));
+      },
+    })),
+    h("button", { type: "button", onclick: () => nudge(-0.5), "aria-label": `${name} eine halbe Sekunde früher` }, "−"),
+    h("button", { type: "button", onclick: () => nudge(0.5), "aria-label": `${name} eine halbe Sekunde später` }, "+"),
+    h("button", {
+      type: "button", className: "hear", "data-hear": which,
+      onclick: () => hear(which ? Math.max(cutting.ends[0], cutting.ends[1] - 8) : cutting.ends[0], which),
+    }, "Anhören"));
+}));
+
+function moveEdge(which, to) {
+  const { ends, duration } = cutting;
+  if (Number.isFinite(to)) {
+    const [low, high] = which ? [Math.min(ends[0] + MIN_CUT, duration), duration] : [0, Math.max(0, ends[1] - MIN_CUT)];
+    ends[which] = Math.min(high, Math.max(low, to));
+    player.pause();
+  }
+  drawCut();
+}
+
+function drawCut() {
+  const { ends, whole, duration, bars } = cutting;
+  ["start", "end"].forEach((name, i) => (cutBox.querySelector(`[name=${name}]`).value = ends[i]));
+  for (const input of cutBox.querySelectorAll("[data-edge]")) input.value = exact(ends[input.dataset.edge]);
+  for (const [i, name] of ["start", "end"].entries()) {
+    cutBox.querySelector(`[name=${name}]`).setAttribute("aria-valuetext", `${exact(ends[i])} Minuten`);
+  }
+  const full = whole[1] - whole[0];
+  const isWhole = ends.every((end, i) => Math.abs(end - whole[i]) < 0.1);
+  $("#cut-result").textContent = isWhole
+    ? `Läuft ganz: ${length(full)}`
+    : `Läuft dann ${clock(ends[1] - ends[0])} statt ${length(full)}`;
+  $("#cut-whole").hidden = isWhole;
+
+  const canvas = wave.querySelector("canvas");
+  const [width, height] = [canvas.clientWidth, canvas.clientHeight];
+  const scale = window.devicePixelRatio || 1;
+  canvas.width = width * scale;
+  canvas.height = height * scale;
+  const ctx = canvas.getContext("2d");
+  ctx.scale(scale, scale);
+  const color = getComputedStyle(wave);
+  const count = Math.min(bars.length, Math.floor(width / 3));
+  for (let i = 0; i < count; i++) {
+    const part = bars.slice(Math.floor((i * bars.length) / count), Math.floor(((i + 1) * bars.length) / count));
+    const tall = Math.max(2, (Math.max(...part) / 100) * height);
+    const second = ((i + 0.5) / count) * duration;
+    ctx.fillStyle = second >= ends[0] && second <= ends[1] ? color.getPropertyValue("--green") : color.getPropertyValue("--line");
+    ctx.fillRect((i * width) / count, (height - tall) / 2, width / count - 1, tall);
+  }
+}
+
+function hear(at, which) {
+  const button = cutBox.querySelector(`[data-hear="${which}"]`);
+  const stop = button?.textContent === "Stopp";
+  player.pause();
+  resetHear();
+  if (stop) return;
+  const [start, end] = cutting.ends;
+  cutting.at = at;
+  player.dataset.track = "";
+  player.src = `/api/tracks/${cutting.id}/excerpt?${new URLSearchParams({ at, start, end })}`;
+  if (button) button.textContent = "Stopp";
+  player.play().then(followHead, (error) => {
+    if (error.name === "AbortError") return;
+    resetHear();
+    toast("Diese Stelle lässt sich gerade nicht abspielen.", true);
+  });
+}
+function resetHear() {
+  for (const b of cutBox.querySelectorAll("[data-hear]")) b.textContent = "Anhören";
+  $("#wave-head").hidden = true;
+}
+player.addEventListener("pause", () => player.paused && resetHear());
+
+function followHead() {
+  if (player.paused || !cutting) return;
+  const head = $("#wave-head");
+  head.hidden = false;
+  head.style.setProperty("--at", Math.min(1, (cutting.at + player.currentTime) / cutting.duration));
+  requestAnimationFrame(followHead);
+}
+
+wave.addEventListener("input", ({ target }) => moveEdge(target.name === "end" ? 1 : 0, Number(target.value)));
+wave.querySelector("canvas").addEventListener("click", (event) => {
+  const share = event.offsetX / event.target.clientWidth;
+  hear(Math.min(cutting.duration - 0.5, Math.max(0, share * cutting.duration)));
+});
+$("#cut-whole").addEventListener("click", () => {
+  cutting.ends = [...cutting.whole];
+  player.pause();
+  drawCut();
+});
+new ResizeObserver(() => cutting && drawCut()).observe(wave);
+cutBox.addEventListener("close", () => player.pause());
+
+async function cutTrack(t) {
+  player.pause();
+  const found = await run(() => api("GET", `/api/tracks/${t.id}/waveform`));
+  if (!found) return;
+  $("#cut-name").textContent = fullTitle(t);
+  const done = dialog("#cut-track");
+  for (const input of wave.querySelectorAll("input")) input.max = found.duration;
+  cutting = { id: t.id, ...found };
+  drawCut();
+  const saved = await done;
+  const [start, end] = cutting.ends;
+  cutting = null;
+  if (!saved) return;
+  const whole = [start, end].every((edge, i) => Math.abs(edge - found.whole[i]) < 0.1);
+  await run(() => api("PUT", `/api/tracks/${t.id}/cut`, { start, end }),
+    whole ? `„${t.title}“ läuft ganz` : `„${t.title}“ läuft ab jetzt ${length(end - start)}`);
+  loadTracks();
+}
 
 // --- Aufnahme --------------------------------------------------------------------------------
 

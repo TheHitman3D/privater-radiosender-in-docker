@@ -5,7 +5,7 @@ import pytest
 
 from app import db
 from app.engine import BLOCK, LISTENER_DELAY, RATE, Mixer, soft_limit
-from app.rotation import Rotation, get_item
+from app.rotation import Rotation, cut, get_item
 
 
 class Clock:
@@ -66,6 +66,24 @@ def test_songs_crossfade_without_gap(radio, add_track):
     rms = [np.sqrt(np.mean(x**2)) for x in np.array_split(out[RATE // 2 : 9 * RATE], 80)]
     assert min(rms) > 0.8 * np.median(rms)
     assert tone_level(out[int(7 * RATE) : 8 * RATE], 400) < 0.01
+
+
+def test_shortened_song_plays_only_its_part_and_fades_out(radio, add_track, configure):
+    configure(crossfade_seconds=0)
+    song, spot = add_track(real=True, seconds=20, freq=440), add_track("ad", real=True, seconds=5, freq=1000)
+    with db.connect() as con:
+        row = con.execute("SELECT * FROM tracks WHERE id = ?", (song,)).fetchone()
+        con.execute(
+            "UPDATE tracks SET cue_in = :cue_in, cue_out = :cue_out, full_in = :full_in, full_out = :full_out "
+            "WHERE id = 1",
+            cut(row, 4, 14),
+        )
+    queue(song, spot)
+    signal = radio.run(12)
+    second = lambda s: tone_level(signal[int(s * RATE) : int((s + 0.2) * RATE)], 440)  # noqa: E731
+    assert second(0) < second(1) == pytest.approx(0.5, abs=0.02) == second(6.5)
+    assert second(7.5) > second(8.5) > second(9.5) > 0.01
+    assert second(10.2) < 0.01 and tone_level(signal[int(10.3 * RATE) : 11 * RATE], 1000) > 0.4
 
 
 def test_spot_starts_at_full_volume(radio, add_track):

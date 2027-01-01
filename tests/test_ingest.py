@@ -215,7 +215,8 @@ def test_new_song_plays_next_once_it_is_ready(intake, user, tone, monkeypatch):
         intake.wait(job)
         while not job.ended:
             time.sleep(0.01)
-        return job
+        with intake._lock:  # „Als Nächstes“ reiht im selben Schritt noch ein
+            return job
 
     hold = threading.Event()
     monkeypatch.setattr(check, "twin_note", lambda _: hold.wait(30) and "")

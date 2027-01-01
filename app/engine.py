@@ -52,7 +52,7 @@ class Deck:
         self._pending = b""
         self._proc = subprocess.Popen(
             ["ffmpeg", "-nostdin", "-v", "error", *SAFE_INPUT, "-i", item.path,
-             "-map", "0:a:0", "-af", f"atrim=start={item.cue_in}:end={item.cue_out}",
+             "-map", "0:a:0", "-af", item.audio_filter,
              "-ac", "2", "-ar", str(RATE), "-f", "f32le", "pipe:1"],
             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
         )  # fmt: skip
